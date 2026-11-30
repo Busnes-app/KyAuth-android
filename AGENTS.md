@@ -158,6 +158,8 @@ KyAuth pairs an Android device with KyIdentity. It stores TOTP entries in an enc
 
 ## Verification
 
+- Merge gate `verify` requires every application CI job in `.github/workflows/android.yml` to succeed on pull requests and merge-queue candidates.
+
 Run unit tests, lint, the debug build, and compile device tests:
 
 ```bash
