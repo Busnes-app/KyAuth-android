@@ -83,4 +83,17 @@ class PairingStoreMigrationTest {
         assertEquals(listOf("d1"), PairingStore(context).accounts().map { it.deviceId })
         assertNull(DeviceSigningKey.existingPublicKeyBase64(dropped))
     }
+
+    @Test
+    fun downgradeThatPairedThenUnpairedLeavesNoPairing() {
+        prefs.edit().clear().commit()
+        val stale = "migration-test-stale"
+        DeviceSigningKey.regenerate(stale, ByteArray(32))
+        PairingStore(context).save(PairedAccount("https://id.example.com", "d1", "Pixel", id = stale))
+        // The older build paired, then unpaired: its unpair keeps only the installation id.
+        prefs.edit().putString("installation_id", "install-old").commit()
+        assertEquals(emptyList<PairedAccount>(), PairingStore(context).accounts())
+        assertFalse(prefs.contains("installation_id"))
+        assertNull(DeviceSigningKey.existingPublicKeyBase64(stale))
+    }
 }

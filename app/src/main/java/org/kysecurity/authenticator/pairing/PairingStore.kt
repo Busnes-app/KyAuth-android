@@ -80,15 +80,16 @@ class PairingStore(context: Context) {
     }
 
     /**
-     * Moves a single-pairing store into the list, in one commit. After a downgrade the older build's
-     * pairing is the only valid one: it rewrote the shared push state and the frozen key. It replaces
-     * the list, and the dropped pairings' keys are deleted after the commit.
+     * Moves a single-pairing store into the list, in one commit. A flat key next to a list means an
+     * older build ran after a downgrade and rewrote the shared push state and the frozen key, so the
+     * list is obsolete: the older build's pairing, if it still has one, replaces it, and the dropped
+     * pairings' keys are deleted after the commit.
      */
     private fun migrate() {
         if (LEGACY_KEYS.none { preferences.contains(it) }) return
         val legacy = legacy(preferences.all)
-        val dropped = if (legacy == null) emptyList() else decode(preferences.getString(PAIRINGS, null))
-        val edit = preferences.edit().apply { LEGACY_KEYS.forEach { remove(it) } }
+        val dropped = decode(preferences.getString(PAIRINGS, null)).filter { it.id != legacy?.id }
+        val edit = preferences.edit().remove(PAIRINGS).apply { LEGACY_KEYS.forEach { remove(it) } }
         if (legacy != null) {
             edit.putString(PAIRINGS, encode(listOf(legacy)))
             preferences.getString("installation_id", null)?.let { id ->
@@ -97,7 +98,7 @@ class PairingStore(context: Context) {
             }
         }
         edit.commit()
-        dropped.filter { it.id != PairedAccount.LEGACY_ID }.forEach { DeviceSigningKey.deleteKey(it.id) }
+        dropped.forEach { DeviceSigningKey.deleteKey(it.id) }
     }
 
     internal companion object {
