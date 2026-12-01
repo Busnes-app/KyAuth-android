@@ -20,6 +20,6 @@ class PushServiceSourceRuleTest {
     fun bothPushServicesUseIncomingPush() {
         val push = services.filter { it.name in setOf("KyAuthMessagingService.kt", "KyAuthUnifiedPushService.kt") }
         assertEquals(2, push.size)
-        push.forEach { assertTrue("${it.path} bypasses IncomingPush", "IncomingPush.handle(" in it.readText()) }
+        push.forEach { assertTrue("${it.path} bypasses IncomingPush", "IncomingPush.handle" in it.readText()) }
     }
 }

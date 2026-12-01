@@ -25,20 +25,46 @@ object IncomingPush {
     /** Fields KyIdentity puts only in sealed pushes; the parser reads the username under both keys. */
     private val SEALED_ONLY = setOf("username", "user")
 
-    fun handle(context: Context, data: Map<String, String>) {
-        val challenge = challenge(data, PairingStore(context).account()) ?: return
+    /** A request for [paired]; anything not naming its server, device and account is dropped. */
+    fun handle(context: Context, data: Map<String, String>, paired: PairedAccount) {
+        val challenge = challenge(data, paired) ?: return
         MfaPushChallengeStore(context).save(challenge)
         notify(context, challenge.challengeId.hashCode(), "KyAuth sign-in request", "Tap to review the sign-in request.")
+    }
+
+    /** A UnifiedPush message, for the pairing whose connector instance received it. */
+    fun handleUnifiedPush(context: Context, data: Map<String, String>, instance: String) {
+        handle(context, data, PairingStore(context).accounts().firstOrNull { it.id == instance } ?: return)
+    }
+
+    /** An FCM data message, for the pairing it is sealed to; false when no pairing accepts it. */
+    fun handleFcm(context: Context, data: Map<String, String>): Boolean {
+        val store = PushStore(context)
+        val (paired, fields) = fcmRoute(data, PairingStore(context).accounts(), store::fcmKeys, store::acceptsPlaintextFcm) ?: return false
+        handle(context, fields, paired)
+        return true
     }
 
     /** Only the paired server, device and account are accepted; anything else is null. */
     internal fun challenge(data: Map<String, String>, paired: PairedAccount?, nowMs: Long = System.currentTimeMillis()): MfaChallenge? =
         runCatching { MfaPushChallengeParser.parse(data, paired, nowMs) }.getOrNull()
 
-    /** An FCM data message's challenge fields, opened with this pairing's keys; null when refused. */
-    fun fcmData(context: Context, data: Map<String, String>): Map<String, String>? {
-        val store = PushStore(context)
-        return fcmData(data, if ("kyauth" in data) store.fcmKeys() else null, store.acceptsPlaintextFcm())
+    /**
+     * The pairing an FCM message is for, and its fields. A sealed push belongs to the pairing whose
+     * keys open it: AES-GCM authenticates, so no other pairing's keys can. A plaintext push goes only
+     * to the pairing it names by `deviceId`, and only if that pairing accepts plaintext.
+     */
+    internal fun fcmRoute(
+        data: Map<String, String>,
+        pairings: List<PairedAccount>,
+        keys: (String) -> PushKeys?,
+        plaintextAllowed: (String) -> Boolean,
+    ): Pair<PairedAccount, Map<String, String>>? = pairings.firstNotNullOfOrNull { paired ->
+        if ("kyauth" in data) {
+            fcmData(data, keys(paired.id) ?: return@firstNotNullOfOrNull null, plaintextAllowed = false)
+        } else {
+            fcmData(data, null, plaintextAllowed(paired.id))?.takeIf { it["deviceId"]?.trim() == paired.deviceId }
+        }?.let { paired to it }
     }
 
     /**

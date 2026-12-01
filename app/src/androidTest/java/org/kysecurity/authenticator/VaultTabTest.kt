@@ -52,7 +52,7 @@ class VaultTabTest {
 
     @After fun cleanup() {
         AppLockManager.lock()
-        MfaPushChallengeStore(context).clear()
+        MfaPushChallengeStore(context).clearAll()
         PairingStore(context).clear()
     }
 
@@ -179,7 +179,7 @@ class VaultTabTest {
     private fun challenge(expiresInMs: Long, purpose: String = "login") = MfaChallenge(
         challengeId = "c1", matchDigits = "42", decoyDigits = listOf("17"),
         serverUrl = "https://example.test", username = "fixture-user", purpose = purpose,
-        expiresAtEpochMs = System.currentTimeMillis() + expiresInMs,
+        expiresAtEpochMs = System.currentTimeMillis() + expiresInMs, pairingId = PairedAccount.LEGACY_ID,
     )
 
     @Test fun stepUpRequestShowsSensitiveActionTitle() {
@@ -264,10 +264,10 @@ class VaultTabTest {
     @Test fun lateClearSparesANewerRequest() {
         val store = MfaPushChallengeStore(context)
         store.save(challenge(60_000).copy(challengeId = "newer"))
-        store.clear("c1")
-        assertTrue(store.load()?.challengeId == "newer")
-        store.clear("newer")
-        assertNull(store.load())
+        store.clear(PairedAccount.LEGACY_ID, "c1")
+        assertTrue(store.load(PairedAccount.LEGACY_ID)?.challengeId == "newer")
+        store.clear(PairedAccount.LEGACY_ID, "newer")
+        assertNull(store.load(PairedAccount.LEGACY_ID))
     }
 
     @Test fun pairingChangeClearsTheStoredRequest() {
@@ -277,7 +277,7 @@ class VaultTabTest {
                 MainActivity::class.java.getDeclaredMethod("clearPairing").apply { isAccessible = true }.invoke(activity)
             }
         }
-        assertNull(MfaPushChallengeStore(context).load())
+        assertNull(MfaPushChallengeStore(context).load(PairedAccount.LEGACY_ID))
     }
 
     // Answered elsewhere (e.g. by the activity this one replaced): no second prompt, card dropped.
@@ -286,7 +286,7 @@ class VaultTabTest {
         MfaPushChallengeStore(context).save(shown)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                MfaPushChallengeStore(context).clear()
+                MfaPushChallengeStore(context).clearAll()
                 MainActivity::class.java.getDeclaredMethod(
                     "respondToChallenge", MfaChallenge::class.java, PairedAccount::class.java,
                     Boolean::class.javaPrimitiveType, String::class.java,
@@ -302,7 +302,7 @@ class VaultTabTest {
         MfaPushChallengeStore(context).save(challenge(60_000))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { assertTrue(texts(it.window.decorView).contains("Sign-in request")) }
-            Thread { MfaPushChallengeStore(context).clear("c1") }.apply { start(); join() }
+            Thread { MfaPushChallengeStore(context).clear(PairedAccount.LEGACY_ID, "c1") }.apply { start(); join() }
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             scenario.onActivity { assertFalse(texts(it.window.decorView).contains("Sign-in request")) }
         }
@@ -315,14 +315,14 @@ class VaultTabTest {
             MfaPushChallengeStore(context).save(challenge(60_000, "step_up").copy(challengeId = "c2"))
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             scenario.onActivity { assertTrue(texts(it.window.decorView).contains("Confirm a sensitive action")) }
-            MfaPushChallengeStore(context).clear("c1") // what the response thread does for A
+            MfaPushChallengeStore(context).clear(PairedAccount.LEGACY_ID, "c1") // what the response thread does for A
             scenario.onActivity { activity ->
                 MainActivity::class.java.getDeclaredMethod("onAnswerAccepted", Boolean::class.javaPrimitiveType)
                     .apply { isAccessible = true }.invoke(activity, true)
                 assertTrue(texts(activity.window.decorView).contains("Confirm a sensitive action"))
             }
         }
-        assertTrue(MfaPushChallengeStore(context).load()?.challengeId == "c2")
+        assertTrue(MfaPushChallengeStore(context).load(PairedAccount.LEGACY_ID)?.challengeId == "c2")
     }
 
     @Test fun expiredRequestIsClearedAndNotShown() {
@@ -332,7 +332,7 @@ class VaultTabTest {
                 assertFalse(texts(activity.window.decorView).contains("Sign-in request"))
             }
         }
-        assertNull(MfaPushChallengeStore(context).load())
+        assertNull(MfaPushChallengeStore(context).load(PairedAccount.LEGACY_ID))
     }
 
     @Test fun expiredPendingChallengeIsDroppedAtRender() {

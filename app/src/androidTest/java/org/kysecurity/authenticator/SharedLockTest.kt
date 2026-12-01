@@ -53,7 +53,7 @@ class SharedLockTest {
 
     @After fun cleanup() {
         AppLockManager.lock()
-        MfaPushChallengeStore(context).clear()
+        MfaPushChallengeStore(context).clearAll()
         PairingStore(context).clear()
         before?.let(file::writeBytes) ?: file.delete()
     }
@@ -156,6 +156,7 @@ class SharedLockTest {
     private fun challenge(lifetimeMs: Long) = MfaChallenge(
         challengeId = "c1", matchDigits = "42", decoyDigits = listOf("17"), serverUrl = "https://example.test",
         username = "fixture-user", purpose = "login", expiresAtEpochMs = System.currentTimeMillis() + lifetimeMs,
+        pairingId = PairedAccount.LEGACY_ID,
     )
 
     @Test fun aRequestArrivingOnSettingsShowsOnVault() {

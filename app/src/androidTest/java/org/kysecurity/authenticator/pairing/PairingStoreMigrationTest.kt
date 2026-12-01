@@ -73,6 +73,22 @@ class PairingStoreMigrationTest {
     }
 
     @Test
+    fun newPairingTakesTheFirstIdThenAStableNextId() {
+        prefs.edit().clear().commit()
+        val store = PairingStore(context)
+        assertEquals(PairedAccount.LEGACY_ID, store.newId())
+        store.save(PairedAccount("https://a.example", "d1", "Pixel", id = store.idFor("https://a.example")))
+        val next = store.newId()
+        assertNotEquals(PairedAccount.LEGACY_ID, next)
+        assertEquals(next, store.newId()) // stable until used: its UnifiedPush instance is registered ahead
+        assertEquals(next, store.idFor("https://b.example"))
+        store.save(PairedAccount("https://b.example", "d2", "Pixel", id = next))
+        assertNotEquals(next, store.newId())
+        store.remove(PairedAccount.LEGACY_ID)
+        assertEquals(PairedAccount.LEGACY_ID, store.newId())
+    }
+
+    @Test
     fun downgradedPairingBecomesTheOnlyPairing() {
         prefs.edit().clear().commit()
         val dropped = "migration-test-dropped"

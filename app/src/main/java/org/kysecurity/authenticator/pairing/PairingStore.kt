@@ -58,12 +58,25 @@ class PairingStore(context: Context) {
     /** The id a pairing with [serverUrl] uses: its server's existing pairing's, so a re-pair rotates that key in place. */
     fun idFor(serverUrl: String): String = synchronized(LOCK) {
         val origin = MfaMessage.origin(serverUrl)
-        accounts().firstOrNull { MfaMessage.origin(it.serverUrl) == origin }?.id ?: UUID.randomUUID().toString()
+        accounts().firstOrNull { MfaMessage.origin(it.serverUrl) == origin }?.id ?: newId()
+    }
+
+    /**
+     * The id the next pairing with a new server takes, stable until it is saved: its UnifiedPush
+     * instance is registered before the QR is scanned. `default` while no pairing holds it, so a
+     * phone with one pairing keeps the frozen key alias and the connector's first instance.
+     */
+    fun newId(): String = synchronized(LOCK) {
+        if (accounts().none { it.id == PairedAccount.LEGACY_ID }) return PairedAccount.LEGACY_ID
+        preferences.getString(NEXT_ID, null) ?: UUID.randomUUID().toString().also {
+            preferences.edit().putString(NEXT_ID, it).commit()
+        }
     }
 
     /** Saves [account], replacing any pairing with its id or server. */
     fun save(account: PairedAccount): Unit = synchronized(LOCK) {
         write(replacing(accounts(), account))
+        if (preferences.getString(NEXT_ID, null) == account.id) preferences.edit().remove(NEXT_ID).commit()
     }
 
     fun remove(id: String): Unit = synchronized(LOCK) {
@@ -106,6 +119,7 @@ class PairingStore(context: Context) {
         private val LOCK = Any()
         private const val PAIRINGS = "pairings"
         private const val IDENTIFIERS = "installation_ids"
+        private const val NEXT_ID = "next_id"
         private val LEGACY_KEYS = listOf(
             "server_url", "device_id", "device_name", "username", "user_id", "can_sign_on",
             "attested_level", "boot_state", "attestation_reason", "installation_id",

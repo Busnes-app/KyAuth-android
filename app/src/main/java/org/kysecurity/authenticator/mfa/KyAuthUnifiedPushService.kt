@@ -14,9 +14,9 @@ class KyAuthUnifiedPushService : PushService() {
         // Without RFC 8291 keys KyIdentity refuses the endpoint, so there is nothing to save.
         val keys = endpoint.pubKeySet ?: return
         val credential = runCatching { PushCredential(PushCredential.UNIFIED_PUSH, endpoint.url, keys.pubKey, keys.auth) }.getOrNull() ?: return
-        // Saved even when unpaired: the first pairing needs it.
-        val paired = PairingStore(this).account() != null
-        if (PushStore(this).tokenChanged(paired, credential)) IncomingPush.notifyReconnect(this)
+        // Saved even when unpaired: the instance is registered before the pairing that will use it.
+        val paired = PairingStore(this).accounts().any { it.id == instance }
+        if (PushStore(this).endpointChanged(instance, paired, credential)) IncomingPush.notifyReconnect(this)
     }
 
     override fun onMessage(message: PushMessage, instance: String) {
@@ -24,19 +24,19 @@ class KyAuthUnifiedPushService : PushService() {
             Log.w(TAG, "Dropping UnifiedPush message that did not decrypt")
             return
         }
-        IncomingPush.handle(this, IncomingPush.jsonData(message.content) ?: return)
+        IncomingPush.handleUnifiedPush(this, IncomingPush.jsonData(message.content) ?: return, instance)
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) =
-        broken("UnifiedPush registration failed ($reason).")
+        broken(instance, "UnifiedPush registration failed ($reason).")
 
     override fun onUnregistered(instance: String) =
-        broken("Your UnifiedPush distributor stopped delivering to KyAuth.")
+        broken(instance, "Your UnifiedPush distributor stopped delivering to KyAuth.")
 
     // Never fall back silently: the user sees this until they reconnect.
-    private fun broken(reason: String) {
+    private fun broken(instance: String, reason: String) {
         val store = PushStore(this)
-        if (store.transport == PushCredential.UNIFIED_PUSH) store.markBroken(reason)
+        if (store.transport == PushCredential.UNIFIED_PUSH) store.markBroken(instance, reason)
     }
 
     private companion object {

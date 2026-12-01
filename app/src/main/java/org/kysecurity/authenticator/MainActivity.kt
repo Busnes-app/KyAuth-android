@@ -241,7 +241,7 @@ class MainActivity : AppCompatActivity() {
         }
         RemovedPasskey.delete(this)
         store = PairingStore(this)
-        if (store.account() != null && PushStore(this).transport == PushCredential.FCM) ChannelPush.resume()
+        if (store.accounts().isNotEmpty() && PushStore(this).transport == PushCredential.FCM) ChannelPush.resume()
         qrScanner = ChannelQrScanner.create(this, ::onQrScanned)
         addAccountHolder = androidx.lifecycle.ViewModelProvider(this)[AddAccountHolder::class.java]
         PendingAddAccount.take(intent.getStringExtra(EXTRA_ADD_ACCOUNT))?.let { addAccountResponse = it }
@@ -252,7 +252,7 @@ class MainActivity : AppCompatActivity() {
         handler.post(ticker)
         // A request answered by the activity this one replaced, or a new push, shows up without a resume.
         challengeObserver = MfaPushChallengeStore(this).observe {
-            val loaded = MfaPushChallengeStore(this).load()
+            val loaded = storedChallenge()
             if (loaded != null && loaded.challengeId != pendingChallenge?.challengeId) activeTab = Tab.VAULT // Settings never shows the card
             pendingChallenge = loaded
             if (!isDestroyed) renderContent()
@@ -289,9 +289,10 @@ class MainActivity : AppCompatActivity() {
     private fun prepareUnifiedPushForPairing() {
         val push = PushStore(this)
         if (askedForDistributor || showsVault()) return
-        if (push.transport != PushCredential.UNIFIED_PUSH || push.unifiedPushCredential() != null) return
+        val id = store.newId()
+        if (push.transport != PushCredential.UNIFIED_PUSH || push.unifiedPushCredential(id) != null) return
         askedForDistributor = true
-        registerUnifiedPush { it?.let(::toast) }
+        registerUnifiedPush(listOf(id)) { it?.let(::toast) }
     }
 
     override fun onStop() {
@@ -455,11 +456,12 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Pair") { _, _ ->
                 // Resolved before the device key is replaced, so a missing endpoint never costs the pairing.
+                val id = store.idFor(pairing.serverUrl)
                 val pushStore = PushStore(this)
                 val transport = pushStore.transport
-                val unifiedPush = pushStore.unifiedPushCredential()
+                val unifiedPush = pushStore.unifiedPushCredential(id)
                 if (transport == PushCredential.UNIFIED_PUSH && unifiedPush == null) {
-                    registerUnifiedPush { (currentWindow() ?: this).showPairingError(it ?: getString(R.string.push_waiting_for_distributor)) }
+                    registerUnifiedPush(listOf(id)) { (currentWindow() ?: this).showPairingError(it ?: getString(R.string.push_waiting_for_distributor)) }
                     return@setPositiveButton
                 }
                 authenticateWithBiometrics(
@@ -473,16 +475,14 @@ class MainActivity : AppCompatActivity() {
                         renderContent()
                         Thread {
                             var keyReplaced = false
-                            var pairingId: String? = null
                             var push: PushCredential? = null
                             val result = runCatching {
                                 val credential = if (transport == PushCredential.UNIFIED_PUSH) unifiedPush else ChannelPush.fcmCredential()
                                     .getOrElse { throw IllegalStateException(getString(R.string.fcm_unavailable, it.message ?: it.javaClass.simpleName), it) }
-                                val hadAccount = runCatching { store.account() != null }.getOrDefault(false)
-                                val id = store.idFor(pairing.serverUrl).also { pairingId = it }
+                                val hadAccount = runCatching { store.accounts().any { it.id == id } }.getOrDefault(false)
                                 // Fresh per pairing: an old pairing's keys never open the new one's pushes. If this
-                                // throws, the old keys are untouched; once it succeeds, a failure clears the old pairing.
-                                val fcmKeys = pushStore.newFcmKeys()
+                                // throws, the old keys are untouched; once it succeeds, a failure clears this server's pairing.
+                                val fcmKeys = pushStore.newFcmKeys(id)
                                 push = if (transport == PushCredential.FCM) credential?.withKeys(fcmKeys) else credential
                                 keyReplaced = hadAccount
                                 val key = DeviceSigningKey.regenerate(id, AttestationChallenge.forPairing(pairing))
@@ -500,11 +500,13 @@ class MainActivity : AppCompatActivity() {
                                 pairingInProgress.set(false)
                                 val shown = !isFinishing && !isDestroyed // false only when every window has gone
                                 result.onSuccess { account ->
-                                    clearPendingChallenge()
-                                    // One server at a time until the server list lands: the push keys are still shared.
-                                    store.accounts().filter { it.id != account.id }.forEach { DeviceSigningKey.deleteKey(it.id); store.remove(it.id) }
+                                    // The new device and key cannot answer a request made to this server's old pairing.
+                                    MfaPushChallengeStore(this).clear(account.id)
+                                    if (pendingChallenge?.pairingId == account.id) pendingChallenge = null
+                                    // One server at a time until the Settings server list and per-pairing sign-on accounts land.
+                                    store.accounts().filter { it.id != account.id }.forEach { dropPairing(it.id) }
                                     store.save(account)
-                                    push?.let { pushStore.markRegistered(it) }
+                                    push?.let { pushStore.markRegistered(account.id, it) }
                                     runCatching { KyIdentityAccount.sync(this, account) }
                                     pairingRequested = false
                                     if (answerAddAccountIfPossible() || !shown) return@onSuccess
@@ -512,10 +514,13 @@ class MainActivity : AppCompatActivity() {
                                     if (!AppLockManager.isUnlocked()) unlockWithPrompt()
                                 }.onFailure {
                                     // Never registered, or registered with a reply KyAuth could not trust.
-                                    pairingId?.let { id -> if (store.accounts().none { a -> a.id == id }) DeviceSigningKey.deleteKey(id) }
+                                    if (store.accounts().none { a -> a.id == id }) DeviceSigningKey.deleteKey(id)
                                     if (!keyReplaced) return@onFailure showPairingError(it.message ?: "Pairing failed")
-                                    // Its device key (same server) or its FCM keys (shared) are gone, so the saved pairing cannot work.
-                                    clearPairing()
+                                    // This server's device key and FCM keys are replaced, so its saved pairing cannot work.
+                                    forgetPairing(id)
+                                    runCatching { KyIdentityAccount.sync(this, store.account()) }
+                                    lockSensitiveState()
+                                    renderContent()
                                     if (shown) AlertDialog.Builder(this)
                                         .setTitle(getString(R.string.pairing_title))
                                         .setMessage(getString(R.string.pairing_failed_key_replaced, (it.message ?: "unknown error").trimEnd('.')))
@@ -1277,7 +1282,7 @@ class MainActivity : AppCompatActivity() {
         val challengeStore = MfaPushChallengeStore(this)
         if (challengeStore.isExpired(challenge)) {
             pendingChallenge = null
-            if (demo) nextDemoPushAt = android.os.SystemClock.elapsedRealtime() + DemoMode.PUSH_INTERVAL_MS else challengeStore.clear()
+            if (demo) nextDemoPushAt = android.os.SystemClock.elapsedRealtime() + DemoMode.PUSH_INTERVAL_MS else challengeStore.clear(challenge.pairingId)
             return false
         }
 
@@ -1389,8 +1394,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderPushBanner(container: LinearLayout, account: PairedAccount) {
         val push = PushStore(this)
-        val broken = push.broken()
-        if (!push.refreshPending() && broken == null) return
+        val broken = push.broken(account.id)
+        if (!push.refreshPending(account.id) && broken == null) return
         val banner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBackground()
@@ -1406,17 +1411,17 @@ class MainActivity : AppCompatActivity() {
     private fun reconnectPush(account: PairedAccount) {
         val push = PushStore(this)
         if (push.transport == PushCredential.UNIFIED_PUSH) {
-            val credential = push.unifiedPushCredential()
+            val credential = push.unifiedPushCredential(account.id)
             if (credential != null) {
                 refreshPush(account, credential)
             } else {
-                registerUnifiedPush { toast(it ?: getString(R.string.push_waiting_for_distributor)) }
+                registerUnifiedPush(listOf(account.id)) { toast(it ?: getString(R.string.push_waiting_for_distributor)) }
             }
             return
         }
         Thread {
             // A pairing made before KyAuth sent FCM keys gets them here, upgrading it to sealed pushes.
-            val credential = ChannelPush.fcmCredential().mapCatching { it.withKeys(push.fcmKeysForRefresh()) }
+            val credential = ChannelPush.fcmCredential().mapCatching { it.withKeys(push.fcmKeysForRefresh(account.id)) }
             runOnUiThread {
                 credential.onSuccess { refreshPush(account, it) }
                     .onFailure { toast(it.message ?: "Firebase is unavailable") }
@@ -1439,9 +1444,11 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     result.onSuccess {
                         val push = PushStore(this)
-                        push.markRegistered(credential)
-                        // KyIdentity now pushes over UnifiedPush, so the FCM token has no use left.
-                        if (credential.transport == PushCredential.UNIFIED_PUSH) {
+                        push.markRegistered(account.id, credential)
+                        // Once no server pushes over FCM, the FCM token has no use left.
+                        if (credential.transport == PushCredential.UNIFIED_PUSH &&
+                            store.accounts().none { push.registered(it.id)?.transport == PushCredential.FCM }
+                        ) {
                             ChannelPush.forget()
                             push.forgetFcm()
                         }
@@ -1453,8 +1460,8 @@ class MainActivity : AppCompatActivity() {
         }, onFailed = { toast("Unlock required: $it") })
     }
 
-    private fun registerUnifiedPush(onResult: (String?) -> Unit) =
-        UnifiedPushRegistrar.register(this, { it.showKyDialog() }, onResult)
+    private fun registerUnifiedPush(instances: Collection<String>, onResult: (String?) -> Unit) =
+        UnifiedPushRegistrar.register(this, instances, { it.showKyDialog() }, onResult)
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
@@ -1471,11 +1478,13 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Enter the 2-digit number shown on your computer screen.", Toast.LENGTH_SHORT).show()
             return
         }
-        // Answers go to the current pairing only, and only while the request is still stored:
+        // Answers go to the request's own pairing only, and only while the request is still stored:
         // one answered from another activity instance, or left from an earlier pairing, is dropped.
         val challengeStore = MfaPushChallengeStore(this)
-        if (challenge.serverUrl.trim() != account.serverUrl.trim()) challengeStore.clear(challenge.challengeId)
-        val stored = challengeStore.load()
+        if (challenge.pairingId != account.id || challenge.serverUrl.trim() != account.serverUrl.trim()) {
+            challengeStore.clear(challenge.pairingId, challenge.challengeId)
+        }
+        val stored = challengeStore.load(account.id)
         if (stored?.challengeId != challenge.challengeId) {
             pendingChallenge = stored // whatever is still open, possibly a newer request
             renderContent()
@@ -1514,7 +1523,7 @@ class MainActivity : AppCompatActivity() {
                         signature = signature,
                     )
                     // Before the UI hop: an activity recreated mid-request must not see the request as open.
-                    if (result is MfaResponseResult.Success) MfaPushChallengeStore(applicationContext).clear(challenge.challengeId)
+                    if (result is MfaResponseResult.Success) MfaPushChallengeStore(applicationContext).clear(challenge.pairingId, challenge.challengeId)
                     runOnUiThread {
                         if (isDestroyed) return@runOnUiThread
                         when (result) {
@@ -1567,7 +1576,7 @@ class MainActivity : AppCompatActivity() {
             })
         } else {
             sections.add(accountSection(account))
-            sections.add(pushDeliverySection())
+            sections.add(pushDeliverySection(account))
         }
 
         val securitySection = settingsCard()
@@ -1661,27 +1670,28 @@ class MainActivity : AppCompatActivity() {
         }, fullWidthParams())
     }
 
-    private fun pushDeliverySection(): View {
+    private fun pushDeliverySection(account: PairedAccount): View {
         val push = PushStore(this)
+        val id = account.id
         val section = settingsCard()
         section.addView(title("Sign-in request delivery"))
         val unifiedPush = push.transport == PushCredential.UNIFIED_PUSH
         val status = when {
             !unifiedPush -> "Firebase"
-            push.broken() != null -> "UnifiedPush: ${push.broken()}"
-            push.unifiedPushCredential() == null -> "UnifiedPush: waiting for a distributor"
+            push.broken(id) != null -> "UnifiedPush: ${push.broken(id)}"
+            push.unifiedPushCredential(id) == null -> "UnifiedPush: waiting for a distributor"
             else -> "UnifiedPush via ${UnifiedPushRegistrar.distributor(this) ?: "unknown distributor"}"
         }
-        val statusText = if (push.refreshPending()) "$status\nPaused until you reconnect on the Vault tab." else status
+        val statusText = if (push.refreshPending(id)) "$status\nPaused until you reconnect on the Vault tab." else status
         val statusKind = when {
-            unifiedPush && push.broken() != null -> Status.DANGER
-            push.refreshPending() || (unifiedPush && push.unifiedPushCredential() == null) -> Status.WARNING
+            unifiedPush && push.broken(id) != null -> Status.DANGER
+            push.refreshPending(id) || (unifiedPush && push.unifiedPushCredential(id) == null) -> Status.WARNING
             else -> null
         }
         section.addView(statusKind?.let { statusMessage(it, statusText) } ?: message(statusText))
         if (unifiedPush) {
             section.addView(secondaryButton("Choose distributor").apply {
-                setOnClickListener { UnifiedPushRegistrar.pick(this@MainActivity) { it?.let(::toast); renderContent() } }
+                setOnClickListener { UnifiedPushRegistrar.pick(this@MainActivity, pairingIds()) { it?.let(::toast); renderContent() } }
             }, fullWidthParams(bottom = 8))
         }
         if (BuildConfig.HAS_FCM) {
@@ -1692,22 +1702,26 @@ class MainActivity : AppCompatActivity() {
         return section
     }
 
-    private fun selectUnifiedPush() = registerUnifiedPush { failure ->
+    private fun selectUnifiedPush() = registerUnifiedPush(pairingIds()) { failure ->
         if (failure != null) return@registerUnifiedPush toast(failure)
         val push = PushStore(this)
         push.transport = PushCredential.UNIFIED_PUSH
-        if (push.registered()?.transport != PushCredential.UNIFIED_PUSH) push.markRefreshPending()
+        pairingIds().filter { push.registered(it)?.transport != PushCredential.UNIFIED_PUSH }.forEach(push::markRefreshPending)
         renderContent()
     }
 
     private fun selectFirebase() {
         val push = PushStore(this)
         push.transport = PushCredential.FCM
-        UnifiedPushRegistrar.unregister(this)
-        push.forgetUnifiedPush() // the connector reports no onUnregistered for an explicit unregister
-        if (push.registered()?.transport != PushCredential.FCM) push.markRefreshPending()
+        pairingIds().forEach {
+            UnifiedPushRegistrar.unregister(this, it)
+            push.forgetUnifiedPush(it) // the connector reports no onUnregistered for an explicit unregister
+            if (push.registered(it)?.transport != PushCredential.FCM) push.markRefreshPending(it)
+        }
         renderContent()
     }
+
+    private fun pairingIds() = store.accounts().map { it.id }
 
     private fun showSetPinDialog() {
         val container = LinearLayout(this).apply {
@@ -2014,7 +2028,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadPendingPushChallenge() {
-        MfaPushChallengeStore(this).load()?.let {
+        storedChallenge()?.let {
             pendingChallenge = it
             activeTab = Tab.VAULT
         }
@@ -2328,9 +2342,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun clearPairing() {
-        store.accounts().forEach { DeviceSigningKey.deleteKey(it.id) }
-        store.clear()
-        PushStore(this).forgetRegistration()
+        store.accounts().forEach { forgetPairing(it.id) }
         clearPendingChallenge()
         runCatching { KyIdentityAccount.remove(this) }
         lockSensitiveState()
@@ -2339,7 +2351,7 @@ class MainActivity : AppCompatActivity() {
 
     /** The server took an answer, already cleared from storage. Reload rather than null: a newer request may have arrived meanwhile. */
     private fun onAnswerAccepted(approved: Boolean) {
-        pendingChallenge = MfaPushChallengeStore(this).load()
+        pendingChallenge = storedChallenge()
         Toast.makeText(this, if (approved) "Sign-in Approved" else "Sign-in Denied", Toast.LENGTH_SHORT).show()
         renderContent()
     }
@@ -2347,7 +2359,26 @@ class MainActivity : AppCompatActivity() {
     /** A pairing change invalidates any stored request: it named the old device and account. */
     private fun clearPendingChallenge() {
         pendingChallenge = null
-        MfaPushChallengeStore(this).clear()
+        MfaPushChallengeStore(this).clearAll()
+    }
+
+    /** The current pairing's stored request. */
+    private fun storedChallenge() = store.account()?.let { MfaPushChallengeStore(this).load(it.id) }
+
+    /** Removes one pairing locally: its key, push registration, request and entry. Its UnifiedPush instance stays, for a re-pair. */
+    private fun forgetPairing(id: String) {
+        DeviceSigningKey.deleteKey(id)
+        PushStore(this).forgetRegistration(id)
+        MfaPushChallengeStore(this).clear(id)
+        if (pendingChallenge?.pairingId == id) pendingChallenge = null
+        store.remove(id)
+    }
+
+    /** [forgetPairing], and its server can no longer reach this phone: its UnifiedPush instance and push state go too. */
+    private fun dropPairing(id: String) {
+        runCatching { UnifiedPushRegistrar.unregister(this, id) }
+        PushStore(this).forget(id)
+        forgetPairing(id)
     }
 
     /** Locks KyAuth; [AppLockManager.onLock] then clears every window, this one included. */

@@ -7,6 +7,9 @@
   re-pair is needed. Each new pairing gets its own device signing key and a device identifier
   unique to its server. KyAuth still pairs with one server at a time. Downgrading after this
   release shows KyAuth as unpaired; pair again.
+- Sign-in requests are kept per pairing: each pairing has its own Firebase push keys, its own
+  UnifiedPush endpoint and its own pending request, and a request is answered only by the pairing
+  it came to. Existing push settings migrate on first start.
 
 ## 0.6.1.1 — pending
 
