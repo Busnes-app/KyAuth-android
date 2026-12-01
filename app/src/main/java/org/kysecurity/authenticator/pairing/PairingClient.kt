@@ -14,7 +14,7 @@ class PairingClient {
         deviceName: String,
         deviceIdentifier: String,
         push: PushCredential? = null,
-        publicKeyBase64: String = DeviceSigningKey.publicKeyBase64(),
+        publicKeyBase64: String,
         attestationChain: List<String> = emptyList(),
     ): PairedAccount {
         require(deviceName.isNotBlank()) { "Device name is required" }

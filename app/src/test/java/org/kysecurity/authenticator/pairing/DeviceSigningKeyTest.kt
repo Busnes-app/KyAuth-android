@@ -1,6 +1,7 @@
 package org.kysecurity.authenticator.pairing
 
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -28,16 +29,22 @@ class DeviceSigningKeyTest {
 
     @Test
     fun generatesValidP256PublicKey() {
-        val pubB64 = DeviceSigningKey.publicKeyBase64()
+        val pubB64 = DeviceSigningKey.publicKeyBase64("p")
         assertNotNull(pubB64)
         val decoded = Base64.getDecoder().decode(pubB64)
         assertTrue(decoded.isNotEmpty())
     }
 
     @Test
+    fun legacyPairingKeepsTheFrozenAlias() {
+        assertEquals("kysignon-device-signing-v1", DeviceSigningKey.alias(PairedAccount.LEGACY_ID))
+        assertEquals("kysignon-device-signing-v1-abc", DeviceSigningKey.alias("abc"))
+    }
+
+    @Test
     fun signsMessageAndVerifiesCorrectly() {
         val message = "kyidentity-push-v2|https://id.example.com|u-123|d-456|c-789|login|1791331200000|approve|42".toByteArray(Charsets.UTF_8)
-        val signatureB64 = DeviceSigningKey.sign(message)
+        val signatureB64 = DeviceSigningKey.sign(message, DeviceSigningKey.initSignature("p"))
         assertNotNull(signatureB64)
 
         val sigBytes = Base64.getDecoder().decode(signatureB64)
@@ -46,7 +53,7 @@ class DeviceSigningKeyTest {
         }.generateKeyPair()
 
         // Verify with the test public key
-        val pubBytes = Base64.getDecoder().decode(DeviceSigningKey.publicKeyBase64())
+        val pubBytes = Base64.getDecoder().decode(DeviceSigningKey.publicKeyBase64("p"))
         val keyFactory = KeyFactory.getInstance("EC")
         val pubKey = keyFactory.generatePublic(X509EncodedKeySpec(pubBytes))
 

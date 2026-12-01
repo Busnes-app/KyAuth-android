@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Groundwork for pairing with more than one KyIdentity server. Pairings are stored as a list;
+  the existing pairing migrates automatically on first start and keeps its device key, so no
+  re-pair is needed. Each new pairing gets its own device signing key and a device identifier
+  unique to its server. KyAuth still pairs with one server at a time. Downgrading after this
+  release shows KyAuth as unpaired; pair again.
+
 ## 0.6.1.1 — pending
 
 - Make portrait screen support optional so Google Play does not exclude devices

@@ -1,6 +1,9 @@
 package org.kysecurity.authenticator.pairing
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import org.kysecurity.authenticator.mfa.MfaMessage
 import java.util.UUID
 
 data class PairedAccount(
@@ -15,56 +18,153 @@ data class PairedAccount(
     val bootState: String = "unknown",
     /** An [AttestationReason] value; empty for attested or legacy accounts. */
     val attestationReason: String = "",
-)
+    /** Local pairing id; names this pairing's device key. Never sent to a server. */
+    val id: String = LEGACY_ID,
+) {
+    fun sameServer(other: PairedAccount) = MfaMessage.origin(serverUrl) == MfaMessage.origin(other.serverUrl)
 
-class PairingStore(context: Context) {
-    private val preferences = context.getSharedPreferences("pairing_store", Context.MODE_PRIVATE)
-
-    fun deviceIdentifier(): String = preferences.getString("installation_id", null) ?: UUID.randomUUID().toString().also {
-        preferences.edit().putString("installation_id", it).apply()
-    }
-
-    fun account(): PairedAccount? {
-        val serverUrl = preferences.getString("server_url", null) ?: return null
-        val deviceId = preferences.getString("device_id", null) ?: return null
-        val deviceName = preferences.getString("device_name", null) ?: return null
-        val username = preferences.getString("username", null)
-        val userId = preferences.getString("user_id", null)
-        return PairedAccount(
-            serverUrl, deviceId, deviceName, username, userId,
-            canSignOn = preferences.getBoolean("can_sign_on", false),
-            attestedLevel = preferences.getString("attested_level", null) ?: "none",
-            bootState = preferences.getString("boot_state", null) ?: "unknown",
-            attestationReason = preferences.getString("attestation_reason", null) ?: "",
-        )
-    }
-
-    fun save(account: PairedAccount) {
-        preferences.edit()
-            .putString("server_url", account.serverUrl)
-            .putString("device_id", account.deviceId)
-            .putString("device_name", account.deviceName)
-            .putString("username", account.username)
-            .putString("user_id", account.userId)
-            .putBoolean("can_sign_on", account.canSignOn)
-            .putString("attested_level", account.attestedLevel)
-            .putString("boot_state", account.bootState)
-            .putString("attestation_reason", account.attestationReason)
-            .apply()
-    }
-
-    fun clear() {
-        preferences.edit()
-            .remove("server_url")
-            .remove("device_id")
-            .remove("device_name")
-            .remove("username")
-            .remove("user_id")
-            .remove("can_sign_on")
-            .remove("attested_level")
-            .remove("boot_state")
-            .remove("attestation_reason")
-            .commit() // synchronous: SecurityWipe deletes the file next, and a queued write would recreate it
+    companion object {
+        /** The pairing made before KyAuth held several: it keeps the frozen device key alias. */
+        const val LEGACY_ID = "default"
     }
 }
 
+/** KyIdentity pairings, at most one per server origin (prefs `pairing_store`, key `pairings`). */
+class PairingStore(context: Context) {
+    private val preferences = context.getSharedPreferences("pairing_store", Context.MODE_PRIVATE)
+
+    /**
+     * This phone's identifier at [serverUrl]. Stable per server, because KyIdentity upserts a device
+     * by (user, identifier) and a re-pair must replace its row; different per server, so servers
+     * cannot link the phone by it. Kept across unpair, like the pairing's server-side row.
+     */
+    fun deviceIdentifier(serverUrl: String): String = synchronized(LOCK) {
+        migrate()
+        val ids = JSONObject(preferences.getString(IDENTIFIERS, null) ?: "{}")
+        val origin = MfaMessage.origin(serverUrl)
+        ids.optString(origin).ifBlank { null } ?: UUID.randomUUID().toString().also {
+            preferences.edit().putString(IDENTIFIERS, ids.put(origin, it).toString()).commit()
+        }
+    }
+
+    fun accounts(): List<PairedAccount> = synchronized(LOCK) {
+        migrate()
+        decode(preferences.getString(PAIRINGS, null))
+    }
+
+    /** The first pairing. KyAuth pairs with one server at a time until the server list lands. */
+    fun account(): PairedAccount? = accounts().firstOrNull()
+
+    /** The id a pairing with [serverUrl] uses: its server's existing pairing's, so a re-pair rotates that key in place. */
+    fun idFor(serverUrl: String): String = synchronized(LOCK) {
+        val origin = MfaMessage.origin(serverUrl)
+        accounts().firstOrNull { MfaMessage.origin(it.serverUrl) == origin }?.id ?: UUID.randomUUID().toString()
+    }
+
+    /** Saves [account], replacing any pairing with its id or server. */
+    fun save(account: PairedAccount): Unit = synchronized(LOCK) {
+        write(replacing(accounts(), account))
+    }
+
+    fun remove(id: String): Unit = synchronized(LOCK) {
+        write(accounts().filter { it.id != id })
+    }
+
+    fun clear(): Unit = synchronized(LOCK) {
+        preferences.edit().remove(PAIRINGS).apply { LEGACY_KEYS.forEach { remove(it) } }
+            .commit() // synchronous: SecurityWipe deletes the file next, and a queued write would recreate it
+    }
+
+    private fun write(accounts: List<PairedAccount>) {
+        preferences.edit().putString(PAIRINGS, encode(accounts)).commit()
+    }
+
+    /**
+     * Moves a single-pairing store into the list, in one commit. A flat key next to a list means an
+     * older build ran after a downgrade and rewrote the shared push state and the frozen key, so the
+     * list is obsolete: the older build's pairing, if it still has one, replaces it, and the dropped
+     * pairings' keys are deleted after the commit.
+     */
+    private fun migrate() {
+        if (LEGACY_KEYS.none { preferences.contains(it) }) return
+        val legacy = legacy(preferences.all)
+        val dropped = decode(preferences.getString(PAIRINGS, null)).filter { it.id != legacy?.id }
+        val edit = preferences.edit().remove(PAIRINGS).apply { LEGACY_KEYS.forEach { remove(it) } }
+        if (legacy != null) {
+            edit.putString(PAIRINGS, encode(listOf(legacy)))
+            preferences.getString("installation_id", null)?.let { id ->
+                val ids = JSONObject(preferences.getString(IDENTIFIERS, null) ?: "{}")
+                edit.putString(IDENTIFIERS, ids.put(MfaMessage.origin(legacy.serverUrl), id).toString())
+            }
+        }
+        edit.commit()
+        dropped.forEach { DeviceSigningKey.deleteKey(it.id) }
+    }
+
+    internal companion object {
+        // Every read-modify-write holds LOCK, shared by all instances: services and the activity write from different threads.
+        private val LOCK = Any()
+        private const val PAIRINGS = "pairings"
+        private const val IDENTIFIERS = "installation_ids"
+        private val LEGACY_KEYS = listOf(
+            "server_url", "device_id", "device_name", "username", "user_id", "can_sign_on",
+            "attested_level", "boot_state", "attestation_reason", "installation_id",
+        )
+
+        fun replacing(accounts: List<PairedAccount>, account: PairedAccount) =
+            accounts.filterNot { it.id == account.id || it.sameServer(account) } + account
+
+        /** The single pairing older builds stored as flat keys, or null when it was incomplete. */
+        fun legacy(prefs: Map<String, *>): PairedAccount? {
+            fun string(key: String) = (prefs[key] as? String)?.takeIf { it.isNotEmpty() }
+            return PairedAccount(
+                serverUrl = string("server_url") ?: return null,
+                deviceId = string("device_id") ?: return null,
+                deviceName = string("device_name") ?: return null,
+                username = string("username"),
+                userId = string("user_id"),
+                canSignOn = prefs["can_sign_on"] as? Boolean ?: false,
+                attestedLevel = string("attested_level") ?: "none",
+                bootState = string("boot_state") ?: "unknown",
+                attestationReason = string("attestation_reason") ?: "",
+            )
+        }
+
+        fun encode(accounts: List<PairedAccount>): String = JSONArray(accounts.map {
+            JSONObject()
+                .put("id", it.id)
+                .put("serverUrl", it.serverUrl)
+                .put("deviceId", it.deviceId)
+                .put("deviceName", it.deviceName)
+                .put("username", it.username)
+                .put("userId", it.userId)
+                .put("canSignOn", it.canSignOn)
+                .put("attestedLevel", it.attestedLevel)
+                .put("bootState", it.bootState)
+                .put("attestationReason", it.attestationReason)
+        }).toString()
+
+        /** Unreadable entries are skipped; a missing value is an empty list. */
+        fun decode(value: String?): List<PairedAccount> {
+            val array = runCatching { JSONArray(value ?: return emptyList()) }.getOrElse { return emptyList() }
+            return (0 until array.length()).mapNotNull { i ->
+                runCatching {
+                    val json = array.getJSONObject(i)
+                    fun optional(key: String) = json.optString(key).takeIf { !json.isNull(key) && it.isNotEmpty() }
+                    PairedAccount(
+                        id = json.getString("id"),
+                        serverUrl = json.getString("serverUrl"),
+                        deviceId = json.getString("deviceId"),
+                        deviceName = json.getString("deviceName"),
+                        username = optional("username"),
+                        userId = optional("userId"),
+                        canSignOn = json.optBoolean("canSignOn", false),
+                        attestedLevel = optional("attestedLevel") ?: "none",
+                        bootState = optional("bootState") ?: "unknown",
+                        attestationReason = optional("attestationReason") ?: "",
+                    )
+                }.getOrNull()
+            }
+        }
+    }
+}
