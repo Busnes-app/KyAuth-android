@@ -473,25 +473,27 @@ class MainActivity : AppCompatActivity() {
                         renderContent()
                         Thread {
                             var keyReplaced = false
+                            var pairingId: String? = null
                             var push: PushCredential? = null
                             val result = runCatching {
                                 val credential = if (transport == PushCredential.UNIFIED_PUSH) unifiedPush else ChannelPush.fcmCredential()
                                     .getOrElse { throw IllegalStateException(getString(R.string.fcm_unavailable, it.message ?: it.javaClass.simpleName), it) }
                                 val hadAccount = runCatching { store.account() != null }.getOrDefault(false)
+                                val id = store.idFor(pairing.serverUrl).also { pairingId = it }
                                 // Fresh per pairing: an old pairing's keys never open the new one's pushes. If this
                                 // throws, the old keys are untouched; once it succeeds, a failure clears the old pairing.
                                 val fcmKeys = pushStore.newFcmKeys()
                                 push = if (transport == PushCredential.FCM) credential?.withKeys(fcmKeys) else credential
                                 keyReplaced = hadAccount
-                                val key = DeviceSigningKey.regenerate(AttestationChallenge.forPairing(pairing))
+                                val key = DeviceSigningKey.regenerate(id, AttestationChallenge.forPairing(pairing))
                                 PairingClient().register(
                                     pairing = pairing,
                                     deviceName = android.os.Build.MODEL,
-                                    deviceIdentifier = store.deviceIdentifier(),
+                                    deviceIdentifier = store.deviceIdentifier(pairing.serverUrl),
                                     push = push,
                                     publicKeyBase64 = key.publicKeyBase64,
                                     attestationChain = key.attestationChain,
-                                )
+                                ).copy(id = id)
                             }
                             // Lands in this window, or the one now on screen if this one was recreated meanwhile.
                             runOnUiThread { with(this@MainActivity.takeUnless { it.isFinishing || it.isDestroyed } ?: currentWindow() ?: this@MainActivity) {
@@ -499,6 +501,8 @@ class MainActivity : AppCompatActivity() {
                                 val shown = !isFinishing && !isDestroyed // false only when every window has gone
                                 result.onSuccess { account ->
                                     clearPendingChallenge()
+                                    // One server at a time until the server list lands: the push keys are still shared.
+                                    store.accounts().filter { it.id != account.id }.forEach { DeviceSigningKey.deleteKey(it.id); store.remove(it.id) }
                                     store.save(account)
                                     push?.let { pushStore.markRegistered(it) }
                                     runCatching { KyIdentityAccount.sync(this, account) }
@@ -507,8 +511,10 @@ class MainActivity : AppCompatActivity() {
                                     renderContent()
                                     if (!AppLockManager.isUnlocked()) unlockWithPrompt()
                                 }.onFailure {
+                                    // Never registered, or registered with a reply KyAuth could not trust.
+                                    pairingId?.let { id -> if (store.accounts().none { a -> a.id == id }) DeviceSigningKey.deleteKey(id) }
                                     if (!keyReplaced) return@onFailure showPairingError(it.message ?: "Pairing failed")
-                                    // The old key is gone, so the saved pairing cannot sign anything.
+                                    // Its device key (same server) or its FCM keys (shared) are gone, so the saved pairing cannot work.
                                     clearPairing()
                                     if (shown) AlertDialog.Builder(this)
                                         .setTitle(getString(R.string.pairing_title))
@@ -1423,7 +1429,7 @@ class MainActivity : AppCompatActivity() {
         val issuedAt = System.currentTimeMillis()
         val message = runCatching { PushRefreshClient.message(account.serverUrl, account.deviceId, issuedAt, credential) }
             .getOrElse { return toast("This pairing cannot reconnect. Unpair KyAuth, then pair it again.") }
-        val signature = runCatching { DeviceSigningKey.initSignature() }
+        val signature = runCatching { DeviceSigningKey.initSignature(account.id) }
             .getOrElse { return toast("Unable to use the device key. Unpair KyAuth, then pair it again.") }
         VaultUnlockPrompt.showForSignature(this, "Reconnect sign-in requests", signature, onAuthenticated = { authenticated ->
             val signed = runCatching { DeviceSigningKey.sign(message, authenticated) }
@@ -1485,7 +1491,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val unauthorized = "Unable to authorize this request. Use your fingerprint or re-pair KyAuth."
-        val sig = runCatching { DeviceSigningKey.initSignature() }.getOrElse {
+        val sig = runCatching { DeviceSigningKey.initSignature(account.id) }.getOrElse {
             Toast.makeText(this, unauthorized, Toast.LENGTH_LONG).show()
             return
         }
@@ -2279,9 +2285,9 @@ class MainActivity : AppCompatActivity() {
         if (!pairingInProgress.compareAndSet(false, true)) return toast(ACCOUNT_BUSY)
         val issuedAt = System.currentTimeMillis()
         val message = runCatching { DeviceRevokeClient.message(account.serverUrl, account.deviceId, issuedAt) }.getOrNull()
-        val signature = message?.let { runCatching { DeviceSigningKey.initSignature() }.getOrNull() }
+        val signature = message?.let { runCatching { DeviceSigningKey.initSignature(account.id) }.getOrNull() }
         // Read after initSignature, which creates a missing key. A re-pair can keep the device id, so the key names this pairing.
-        val key = DeviceSigningKey.existingPublicKeyBase64()
+        val key = DeviceSigningKey.existingPublicKeyBase64(account.id)
         pairingInProgress.set(false)
         if (message == null || signature == null) return finishUnpair(DeviceRevokeClient.Outcome.FAILED, account, key)
         VaultUnlockPrompt.showForSignature(this, "Unpair from KyIdentity", signature, onAuthenticated = { authenticated ->
@@ -2304,10 +2310,9 @@ class MainActivity : AppCompatActivity() {
     private fun finishUnpair(outcome: DeviceRevokeClient.Outcome, account: PairedAccount, key: String?) {
         // An answer that arrives after this pairing was already removed or replaced must not delete the current key.
         if (runCatching { store.account()?.deviceId }.getOrNull() != account.deviceId) return
-        if (key != DeviceSigningKey.existingPublicKeyBase64()) return
+        if (key != DeviceSigningKey.existingPublicKeyBase64(account.id)) return
         if (outcome != DeviceRevokeClient.Outcome.REQUIRED_FACTOR) {
             SecurityWipe.clearPush(this)
-            DeviceSigningKey.deleteKey()
             clearPairing()
         }
         when (outcome) {
@@ -2323,6 +2328,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun clearPairing() {
+        store.accounts().forEach { DeviceSigningKey.deleteKey(it.id) }
         store.clear()
         PushStore(this).forgetRegistration()
         clearPendingChallenge()

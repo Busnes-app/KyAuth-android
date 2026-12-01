@@ -105,7 +105,9 @@ KyAuth open. Both are inside every boundary here. Server-side issues belong to
   and Firebase Messaging (play and github builds only), zxing (fdroid only) and the UnifiedPush
   connector (`app/build.gradle.kts`).
 - **Separation of privilege.** The vault key and the device signing key are separate Keystore keys,
-  each bound to user authentication. The optional PIN adds no factor: it is another way to unlock,
+  each bound to user authentication. Each KyIdentity pairing has its own device signing key and
+  its own device identifier (`pairing/PairingStore.kt`), so one server can neither use another's
+  key nor link the phone to another server by its identifier. The optional PIN adds no factor: it is another way to unlock,
   through a second copy of the vault key wrapped under PBKDF2 over the PIN.
 - **Open design.** Only published algorithms: AES-256-GCM, RSA-OAEP, ECDSA P-256 with SHA-256,
   HMAC-SHA-256, PBKDF2-HMAC-SHA-256, RFC 6238 TOTP and RFC 8291 push encryption.
