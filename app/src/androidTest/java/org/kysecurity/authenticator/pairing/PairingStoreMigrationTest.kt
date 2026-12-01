@@ -7,12 +7,15 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PairingStoreMigrationTest {
+    @get:org.junit.Rule val secureLockScreen = org.kysecurity.authenticator.SecureLockScreen()
+
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val prefs = context.getSharedPreferences("pairing_store", Context.MODE_PRIVATE)
     private lateinit var saved: Map<String, *>
@@ -70,11 +73,14 @@ class PairingStoreMigrationTest {
     }
 
     @Test
-    fun downgradedPairingReplacesItsServersEntry() {
+    fun downgradedPairingBecomesTheOnlyPairing() {
         prefs.edit().clear().commit()
-        PairingStore(context).save(PairedAccount("https://id.example.com", "old", "Pixel", id = "p1"))
+        val dropped = "migration-test-dropped"
+        DeviceSigningKey.regenerate(dropped, ByteArray(32))
+        PairingStore(context).save(PairedAccount("https://other.example", "old", "Pixel", id = dropped))
         prefs.edit().putString("server_url", "https://id.example.com").putString("device_id", "d1")
             .putString("device_name", "Pixel").commit()
         assertEquals(listOf("d1"), PairingStore(context).accounts().map { it.deviceId })
+        assertNull(DeviceSigningKey.existingPublicKeyBase64(dropped))
     }
 }

@@ -79,19 +79,25 @@ class PairingStore(context: Context) {
         preferences.edit().putString(PAIRINGS, encode(accounts)).commit()
     }
 
-    /** Moves a single-pairing store into the list, in one commit. A downgrade's pairing replaces its server's entry. */
+    /**
+     * Moves a single-pairing store into the list, in one commit. After a downgrade the older build's
+     * pairing is the only valid one: it rewrote the shared push state and the frozen key. It replaces
+     * the list, and the dropped pairings' keys are deleted after the commit.
+     */
     private fun migrate() {
         if (LEGACY_KEYS.none { preferences.contains(it) }) return
         val legacy = legacy(preferences.all)
+        val dropped = if (legacy == null) emptyList() else decode(preferences.getString(PAIRINGS, null))
         val edit = preferences.edit().apply { LEGACY_KEYS.forEach { remove(it) } }
         if (legacy != null) {
-            edit.putString(PAIRINGS, encode(replacing(decode(preferences.getString(PAIRINGS, null)), legacy)))
+            edit.putString(PAIRINGS, encode(listOf(legacy)))
             preferences.getString("installation_id", null)?.let { id ->
                 val ids = JSONObject(preferences.getString(IDENTIFIERS, null) ?: "{}")
                 edit.putString(IDENTIFIERS, ids.put(MfaMessage.origin(legacy.serverUrl), id).toString())
             }
         }
         edit.commit()
+        dropped.filter { it.id != PairedAccount.LEGACY_ID }.forEach { DeviceSigningKey.deleteKey(it.id) }
     }
 
     internal companion object {
