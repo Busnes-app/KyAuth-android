@@ -53,16 +53,16 @@ class SignOnActivity : AppCompatActivity() {
         // The pairing this request was decided for, as stored now (a re-pair keeps its id).
         val read = runCatching { PairingStore(this).accounts().firstOrNull { it.id == request.paired.id } }
         if (read.isFailure) {
-            fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "KyAuth could not read its pairing; try again")
+            fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "${BuildConfig.BRAND_NAME} could not read its pairing; try again")
             return
         }
         val paired = read.getOrNull()
         if (paired == null || paired.userId.isNullOrBlank()) {
-            fail(AccountManager.ERROR_CODE_BAD_REQUEST, "Pair KyAuth with KyIdentity first.")
+            fail(AccountManager.ERROR_CODE_BAD_REQUEST, "Pair ${BuildConfig.BRAND_NAME} with ${BuildConfig.IDENTITY_NAME} first.")
             return
         }
         if (!paired.canSignOn) {
-            fail(AccountManager.ERROR_CODE_BAD_REQUEST, "Sign-in was not enabled for this phone when it was paired. Turn it on at the KyIdentity devices page, then unpair KyAuth and pair it again.")
+            fail(AccountManager.ERROR_CODE_BAD_REQUEST, "Sign-in was not enabled for this phone when it was paired. Turn it on at the ${BuildConfig.IDENTITY_NAME} devices page, then unpair ${BuildConfig.BRAND_NAME} and pair it again.")
             return
         }
         render(request.copy(paired = paired))
@@ -106,7 +106,7 @@ class SignOnActivity : AppCompatActivity() {
 
     private fun approve(request: SignOnRequest.Proceed) {
         val signature = runCatching { DeviceSigningKey.initSignature(request.paired.id) }.getOrElse {
-            fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "The device key is unavailable. Re-pair KyAuth.")
+            fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "The device key is unavailable. Re-pair ${BuildConfig.BRAND_NAME}.")
             return
         }
         VaultUnlockPrompt.showForSignature(

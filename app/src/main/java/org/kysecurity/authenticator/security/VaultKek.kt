@@ -11,6 +11,7 @@ import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
 import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
+import org.kysecurity.authenticator.BuildConfig
 
 /**
  * Authentication-bound key-encryption key for the vault key.
@@ -27,7 +28,7 @@ object VaultKek {
 
     /** Raised when the device has no secure lock screen, so no key can be authentication-bound. */
     class NoSecureLockScreen(cause: Throwable?) :
-        IllegalStateException("KyAuth needs a device screen lock to protect the vault key.", cause)
+        IllegalStateException("${BuildConfig.BRAND_NAME} needs a device screen lock to protect the vault key.", cause)
 
     fun hasWrappingKey(): Boolean = runCatching { keyStore().containsAlias(ALIAS) }.getOrDefault(false)
 
@@ -50,7 +51,7 @@ object VaultKek {
     } catch (e: KeyPermanentlyInvalidatedException) {
         // The screen lock was removed. Drop the dead key so a PIN unlock re-wraps under a new one.
         delete()
-        throw IllegalStateException("The screen lock changed. Unlock with your PIN, or reset KyAuth.", e)
+        throw IllegalStateException("The screen lock changed. Unlock with your PIN, or reset ${BuildConfig.BRAND_NAME}.", e)
     }
 
     fun unwrap(authenticatedCipher: Cipher, ciphertext: ByteArray): ByteArray =

@@ -3,6 +3,7 @@ package org.kysecurity.authenticator.pairing
 import android.app.Activity
 import android.content.Context
 import androidx.appcompat.app.AlertDialog
+import org.kysecurity.authenticator.BuildConfig
 import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.ResolvedDistributor
 
@@ -22,7 +23,7 @@ object UnifiedPushRegistrar {
             ResolvedDistributor.ToSelect -> show(
                 AlertDialog.Builder(activity)
                     .setTitle("UnifiedPush")
-                    .setMessage("Choose which app delivers KyAuth sign-in requests.")
+                    .setMessage("Choose which app delivers ${BuildConfig.BRAND_NAME} sign-in requests.")
                     .setPositiveButton("Choose") { _, _ -> useDistributor(activity, instances, onResult) }
                     .setNegativeButton("Cancel") { _, _ -> onResult("No distributor was selected.") },
             )

@@ -6,6 +6,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import java.security.Signature
 import javax.crypto.Cipher
+import org.kysecurity.authenticator.BuildConfig
 
 /**
  * Biometric and device-credential prompts. [show] yields a cipher bound to [VaultKek] for the vault key; [showForSignature] yields an authenticated Keystore signature and touches no vault material.
@@ -49,7 +50,7 @@ object VaultUnlockPrompt {
         )
 
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("KyAuth")
+            .setTitle(BuildConfig.BRAND_NAME)
             .setSubtitle(subtitle)
             .setAllowedAuthenticators(AUTHENTICATORS)
             .build()
@@ -92,7 +93,7 @@ object VaultUnlockPrompt {
         )
 
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("KyAuth")
+            .setTitle(BuildConfig.BRAND_NAME)
             .setSubtitle(subtitle)
             .setAllowedAuthenticators(AUTHENTICATORS)
             .build()

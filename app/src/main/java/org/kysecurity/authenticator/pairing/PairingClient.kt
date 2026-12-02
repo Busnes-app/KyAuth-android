@@ -2,6 +2,7 @@ package org.kysecurity.authenticator.pairing
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.kysecurity.authenticator.BuildConfig
 import org.kysecurity.authenticator.mfa.MfaMessage
 
 private val LEVELS = setOf("none", "tee", "strongbox")
@@ -66,7 +67,7 @@ class PairingClient {
     ): PairedAccount {
         val response = JSONObject(body.ifBlank { "{}" })
         val deviceId = response.optString("deviceId")
-        require(deviceId.isNotBlank()) { "KyIdentity did not return a device ID" }
+        require(deviceId.isNotBlank()) { "${BuildConfig.IDENTITY_NAME} did not return a device ID" }
         val respDevice = response.optJSONObject("device")
         val userId = respDevice?.optString("userId")?.takeIf { it.isNotBlank() } ?: pairing.userId
         val level = respDevice?.optString("attestedLevel")?.takeIf { it in LEVELS } ?: "none"

@@ -14,6 +14,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.authenticator.BuildConfig
+import org.kysecurity.authenticator.security.SecurityWipe
 
 // Shared state invariants run on every available transport; FCM-only workflows are explicit.
 @RunWith(AndroidJUnit4::class)
@@ -180,6 +181,36 @@ class PushStoreTest {
         assertNotEquals(store.fcmKeys(id)?.p256dh, store.fcmKeys(other)?.p256dh)
     }
 
+    @Test fun failedPairingsEndpointIsNotOfferedToAnotherServer() {
+        val first = PushCredential(PushCredential.UNIFIED_PUSH, "https://push.example.net/first", "p256dh-1", "auth-1")
+        val x = PairingStore(context).idFor("https://x.example")
+        PushStore(context).endpointChanged(x, paired = false, first) // staged before the QR scan
+        SecurityWipe.stagePairing(context, x, "https://x.example") // the attempt that reaches X, then fails
+        assertEquals(first, PushStore(context).unifiedPushCredential(x)) // a retry with X keeps it
+        SecurityWipe.stagePairing(context, PairingStore(context).idFor("https://x.example:443/"), "https://x.example")
+        assertEquals(first, PushStore(context).unifiedPushCredential(x))
+
+        val y = PairingStore(context).idFor("https://y.example")
+        SecurityWipe.stagePairing(context, y, "https://y.example")
+        val offered = PushStore(context).unifiedPushCredential(y)
+        assertNotEquals(first.token, offered?.token)
+        assertNotEquals(first.auth, offered?.auth)
+        assertNotEquals(first.p256dh, offered?.p256dh)
+    }
+
+    @Test fun removedPairingsEndpointIsNotOfferedToAnotherServer() {
+        val first = PushCredential(PushCredential.UNIFIED_PUSH, "https://push.example.net/first", "p256dh-1", "auth-1")
+        val store = PairingStore(context)
+        val x = store.idFor("https://x.example")
+        PushStore(context).endpointChanged(x, paired = false, first)
+        store.save(PairedAccount("https://x.example", "d1", "Pixel", id = x)) // e.g. a migrated pairing, never staged
+        store.remove(x) // a failed re-pair forgets it locally; X still holds the endpoint
+        val y = store.idFor("https://y.example")
+        assertEquals(x, y)
+        SecurityWipe.stagePairing(context, y, "https://y.example")
+        assertNull(PushStore(context).unifiedPushCredential(y))
+    }
+
     @Test fun singlePairingStateMovesToItsPairing() {
         PairingStore(context).save(PairedAccount("https://id.example.com", "d1", "Pixel"))
         val keys = PushStore(context).newFcmKeys("scratch").encode() // sealed the way an older build stored it
@@ -213,6 +244,35 @@ class PushStoreTest {
         assertEquals("https://push.example.net/up", store.unifiedPushCredential(PairedAccount.LEGACY_ID)?.token)
         assertNull(store.unifiedPushCredential("uuid"))
         assertTrue(store.refreshPending("uuid"))
+    }
+
+    /** Single-pairing push prefs holding only a UnifiedPush endpoint, as an older build leaves them. */
+    private fun legacyEndpoint() = context.getSharedPreferences("push", Context.MODE_PRIVATE).edit().clear()
+        .putString("transport", PushCredential.UNIFIED_PUSH)
+        .putString("up_transport", PushCredential.UNIFIED_PUSH).putString("up_token", "https://push.example.net/legacy")
+        .putString("up_p256dh", "p256dh-legacy").putString("up_auth", "auth-legacy")
+        .commit()
+
+    @Test fun unpairedLegacyEndpointIsNotOfferedToTheNextPairing() {
+        legacyEndpoint() // an older build's failed pairing may already have sent it to some server
+        PushStore(context)
+        val id = PairingStore(context).idFor("https://y.example")
+        SecurityWipe.stagePairing(context, id, "https://y.example")
+        val offered = PushStore(context).unifiedPushCredential(id)
+        assertNotEquals("https://push.example.net/legacy", offered?.token)
+        assertNotEquals("auth-legacy", offered?.auth)
+        assertNotEquals("p256dh-legacy", offered?.p256dh)
+    }
+
+    @Test fun pairedLegacyEndpointStaysWithItsServerOnly() {
+        PairingStore(context).save(PairedAccount("https://x.example", "d1", "Pixel"))
+        legacyEndpoint()
+        PushStore(context)
+        SecurityWipe.stagePairing(context, PairedAccount.LEGACY_ID, "https://x.example") // a re-pair keeps it
+        assertEquals("https://push.example.net/legacy", PushStore(context).unifiedPushCredential(PairedAccount.LEGACY_ID)?.token)
+        PairingStore(context).remove(PairedAccount.LEGACY_ID)
+        SecurityWipe.stagePairing(context, PairingStore(context).idFor("https://y.example"), "https://y.example")
+        assertNull(PushStore(context).unifiedPushCredential(PairedAccount.LEGACY_ID))
     }
 
     @Test fun unpairedStateKeepsOnlyTheEndpoint() {

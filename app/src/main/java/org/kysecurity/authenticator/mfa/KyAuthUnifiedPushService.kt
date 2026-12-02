@@ -1,6 +1,7 @@
 package org.kysecurity.authenticator.mfa
 
 import android.util.Log
+import org.kysecurity.authenticator.BuildConfig
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.pairing.PushCredential
 import org.kysecurity.authenticator.pairing.PushStore
@@ -31,7 +32,7 @@ class KyAuthUnifiedPushService : PushService() {
         broken(instance, "UnifiedPush registration failed ($reason).")
 
     override fun onUnregistered(instance: String) =
-        broken(instance, "Your UnifiedPush distributor stopped delivering to KyAuth.")
+        broken(instance, "Your UnifiedPush distributor stopped delivering to ${BuildConfig.BRAND_NAME}.")
 
     // Never fall back silently: the user sees this until they reconnect.
     private fun broken(instance: String, reason: String) {

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Process
+import org.kysecurity.authenticator.BuildConfig
 import org.kysecurity.authenticator.MainActivity
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
@@ -19,7 +20,7 @@ sealed class SignOnRequest {
 
 /** Everything that decides whether a token request may reach the prompt, with no Android state. */
 internal fun decideSignOn(caller: TrustedCaller?, authTokenType: String?, rawOrigin: String?, rawCnf: String?, paired: PairedAccount?): SignOnRequest {
-    if (caller == null) return SignOnRequest.Refuse(AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION, "This app is not allowed to use KyIdentity sign-in")
+    if (caller == null) return SignOnRequest.Refuse(AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION, "This app is not allowed to use ${BuildConfig.IDENTITY_NAME} sign-in")
     if (!DeviceAssertion.isValidClientId(authTokenType)) return SignOnRequest.Refuse(AccountManager.ERROR_CODE_BAD_ARGUMENTS, "Invalid client id")
     val origin = DeviceAssertion.relayOrigin(rawOrigin)
         ?: return SignOnRequest.Refuse(AccountManager.ERROR_CODE_BAD_ARGUMENTS, "The relay address must be an https:// URL with a plain hostname (use punycode for international names).")
@@ -27,10 +28,10 @@ internal fun decideSignOn(caller: TrustedCaller?, authTokenType: String?, rawOri
         return SignOnRequest.Refuse(AccountManager.ERROR_CODE_BAD_ARGUMENTS, "Invalid key binding")
     }
     if (paired == null || paired.userId.isNullOrBlank()) {
-        return SignOnRequest.Refuse(AccountManager.ERROR_CODE_BAD_REQUEST, "Pair KyAuth with KyIdentity first.")
+        return SignOnRequest.Refuse(AccountManager.ERROR_CODE_BAD_REQUEST, "Pair ${BuildConfig.BRAND_NAME} with ${BuildConfig.IDENTITY_NAME} first.")
     }
     if (!paired.canSignOn) {
-        return SignOnRequest.Refuse(AccountManager.ERROR_CODE_BAD_REQUEST, "Sign-in was not enabled for this phone when it was paired. Turn it on at the KyIdentity devices page, then unpair KyAuth and pair it again.")
+        return SignOnRequest.Refuse(AccountManager.ERROR_CODE_BAD_REQUEST, "Sign-in was not enabled for this phone when it was paired. Turn it on at the ${BuildConfig.IDENTITY_NAME} devices page, then unpair ${BuildConfig.BRAND_NAME} and pair it again.")
     }
     return SignOnRequest.Proceed(caller, authTokenType!!, origin, rawCnf, paired)
 }
@@ -69,7 +70,7 @@ class KyIdentityAuthenticator(private val context: Context) : AbstractAccountAut
         val uid = options?.getInt(AccountManager.KEY_CALLER_UID, -1) ?: -1
         val trusted = uid > 0 && TrustedConsumers.isTrusted(context, uid) != null
         if (!mayAddAccount(uid, trusted) || response == null) {
-            return error(AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION, "This app is not allowed to add a KyIdentity account")
+            return error(AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION, "This app is not allowed to add a ${BuildConfig.IDENTITY_NAME} account")
         }
         val intent = Intent(context, MainActivity::class.java)
             .putExtra(MainActivity.EXTRA_ADD_ACCOUNT, PendingAddAccount.issue(response))
@@ -85,7 +86,7 @@ class KyIdentityAuthenticator(private val context: Context) : AbstractAccountAut
         val uid = options?.getInt(AccountManager.KEY_CALLER_UID, -1) ?: -1
         val caller = if (uid > 0) TrustedConsumers.isTrusted(context, uid) else null
         val read = runCatching { PairingStore(context).accounts() }
-        if (read.isFailure) return error(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "KyAuth could not read its pairing; try again")
+        if (read.isFailure) return error(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "${BuildConfig.BRAND_NAME} could not read its pairing; try again")
         val pairings = read.getOrThrow()
         // The account names its pairing; one with no pairing behind it is refused and removed below.
         val paired = KyIdentityAccount.pairing(pairings, account?.name)
@@ -103,7 +104,7 @@ class KyIdentityAuthenticator(private val context: Context) : AbstractAccountAut
         }
     }
 
-    override fun getAuthTokenLabel(authTokenType: String?): String = "KyIdentity sign-in"
+    override fun getAuthTokenLabel(authTokenType: String?): String = "${BuildConfig.IDENTITY_NAME} sign-in"
 
     override fun hasFeatures(response: AccountAuthenticatorResponse?, account: Account?, features: Array<out String>?): Bundle =
         Bundle().apply { putBoolean(AccountManager.KEY_BOOLEAN_RESULT, !features.isNullOrEmpty() && features.all { it == "signon" }) }
