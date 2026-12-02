@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Pair with more than one KyIdentity server. Settings lists every paired server, each with its
+  own Unpair and status, and **Add server** pairs another. Sign-in requests from any server show
+  on Vault with their server's name, and unpairing one server leaves the others paired.
+
 - The app is now Krotri Auth: **Auth** under the icon, **Krotri Auth** in the app, its
   prompts and notifications, the store listing and the manual; the sign-in server is named
   **Krotri Account**, also in Settings, Accounts. The names come from ky-ui's

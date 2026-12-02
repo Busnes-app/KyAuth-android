@@ -217,9 +217,9 @@ class MainActivity : AppCompatActivity() {
         set(value) { addAccountHolder.response = value }
 
     // Completes the AccountManager addAccount future once pairing has produced the account.
-    private fun answerAddAccountIfPossible(): Boolean {
+    private fun answerAddAccountIfPossible(paired: PairedAccount? = store.account()): Boolean {
         val response = addAccountResponse ?: return false
-        val account = store.account()?.let { KyIdentityAccount.of(this, it) } ?: return false
+        val account = paired?.let { KyIdentityAccount.of(this, it) } ?: return false
         addAccountResponse = null
         response.onResult(Bundle().apply {
             putString(android.accounts.AccountManager.KEY_ACCOUNT_NAME, account.name)
@@ -359,11 +359,11 @@ class MainActivity : AppCompatActivity() {
             else -> renderDashboard(root, account)
         }
 
-        backFromPairing.isEnabled = !demo && pairingRequested && account == null
+        backFromPairing.isEnabled = !demo && pairingRequested
         setRootContentView(root)
     }
 
-    /** Back from "Pair with KyIdentity" returns to the vault; enabled only while that enrolment shows. */
+    /** Back from "Pair with KyIdentity" or "Add server" returns to the vault; enabled only while that enrolment shows. */
     private val backFromPairing = object : androidx.activity.OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             pairingRequested = false
@@ -371,9 +371,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Paired, or an unpaired phone that keeps a vault or chose to use KyAuth without KyIdentity. */
-    private fun showsVault() = store.account() != null ||
-        (!pairingRequested && addAccountResponse == null && (idlePreferences.getBoolean(PREF_LOCAL_USE, false) || vaultFile.exists()))
+    /** Paired and not adding a server, or an unpaired phone that keeps a vault or chose to use KyAuth without KyIdentity. */
+    private fun showsVault() = !pairingRequested && (store.account() != null ||
+        (addAccountResponse == null && (idlePreferences.getBoolean(PREF_LOCAL_USE, false) || vaultFile.exists())))
 
     private fun useWithoutKyIdentity() {
         idlePreferences.edit().putBoolean(PREF_LOCAL_USE, true).apply()
@@ -384,6 +384,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestPairing() {
         pairingRequested = true
+        askedForDistributor = false // an explicit request: the new server's endpoint is registered now
         pairingError = null
         renderContent()
         prepareUnifiedPushForPairing()
@@ -440,8 +441,10 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(btnScan, fullWidthParams())
         root.addView(btnManual, fullWidthParams(top = 10))
-        if (addAccountResponse == null) root.addView(btnLocal, fullWidthParams(top = 10)) // an app asked for a pairing
-        root.addView(btnDemo, fullWidthParams(top = 10))
+        if (store.account() == null) {
+            if (addAccountResponse == null) root.addView(btnLocal, fullWidthParams(top = 10)) // an app asked for a pairing
+            root.addView(btnDemo, fullWidthParams(top = 10))
+        }
         root.addView(progress)
         root.addView(error)
     }
@@ -504,13 +507,11 @@ class MainActivity : AppCompatActivity() {
                                     // The new device and key cannot answer a request made to this server's old pairing.
                                     MfaPushChallengeStore(this).clear(account.id)
                                     if (pendingChallenge?.pairingId == account.id) pendingChallenge = null
-                                    // One server at a time until the Settings server list lands.
-                                    store.accounts().filter { it.id != account.id }.forEach { dropPairing(it.id) }
                                     store.save(account)
                                     push?.let { pushStore.markRegistered(account.id, it) }
                                     runCatching { KyIdentityAccount.sync(this, store.accounts()) }
                                     pairingRequested = false
-                                    if (answerAddAccountIfPossible() || !shown) return@onSuccess
+                                    if (answerAddAccountIfPossible(account) || !shown) return@onSuccess
                                     renderContent()
                                     if (!AppLockManager.isUnlocked()) unlockWithPrompt()
                                 }.onFailure {
@@ -759,7 +760,7 @@ class MainActivity : AppCompatActivity() {
         }
         headerRow.addView(headerTitle)
         headerRow.addView(addButton)
-        if (!demo && account != null) renderPushBanner(container, account)
+        if (!demo) store.accounts().let { all -> all.forEach { renderPushBanner(container, it, named = all.size > 1) } }
         container.addView(headerRow)
         if (account != null) renderPendingChallenge(container, account)
 
@@ -1287,13 +1288,16 @@ class MainActivity : AppCompatActivity() {
             return false
         }
 
+        // The request's own pairing answers it; the demo's is the demo account.
+        val paired = store.accounts().firstOrNull { it.id == challenge.pairingId } ?: account
+
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBackground()
             setPadding(dp(20), dp(20), dp(20), dp(20))
         }
         card.addView(title(if (challenge.purpose == "step_up") "Confirm a sensitive action" else "Sign-in request"))
-        card.addView(message(RequestCardText.details(challenge, account.username)).apply { setPadding(0, dp(4), 0, dp(4)) })
+        card.addView(message(RequestCardText.details(challenge, paired.username)).apply { setPadding(0, dp(4), 0, dp(4)) })
         val expiry = message(RequestCardText.expiry(challengeStore.secondsRemaining(challenge))).apply {
             setTextColor(ThemeManager.color(context, R.color.ky_text))
             fontFeatureSettings = "tnum" // the countdown's width stays still as digits change
@@ -1315,7 +1319,7 @@ class MainActivity : AppCompatActivity() {
             // The countdown can reach 0 between ticks; an expired request is never answered.
             if (challengeStore.isExpired(challenge)) return@approve
             val selected = digits.text.toString().trim()
-            if (demo) answerDemoChallenge(challenge, approve = true, selected) else respondToChallenge(challenge, account, approve = true, selected)
+            if (demo) answerDemoChallenge(challenge, approve = true, selected) else respondToChallenge(challenge, paired, approve = true, selected)
         }
         digits.setOnEditorActionListener { _, actionId, _ ->
             (actionId == EditorInfo.IME_ACTION_DONE).also { if (it) approve() }
@@ -1331,7 +1335,7 @@ class MainActivity : AppCompatActivity() {
         val btnDeny = secondaryButton("Deny request").apply {
             layoutParams = fullWidthParams(bottom = 8)
             setTextColor(ThemeManager.color(context, R.color.ky_danger))
-            setOnClickListener { if (demo) answerDemoChallenge(challenge, approve = false, "") else respondToChallenge(challenge, account, approve = false, "") }
+            setOnClickListener { if (demo) answerDemoChallenge(challenge, approve = false, "") else respondToChallenge(challenge, paired, approve = false, "") }
         }
         card.addView(btnDeny)
         container.addView(card, fullWidthParams(bottom = 16))
@@ -1393,7 +1397,7 @@ class MainActivity : AppCompatActivity() {
         renderContent()
     }
 
-    private fun renderPushBanner(container: LinearLayout, account: PairedAccount) {
+    private fun renderPushBanner(container: LinearLayout, account: PairedAccount, named: Boolean) {
         val push = PushStore(this)
         val broken = push.broken(account.id)
         if (!push.refreshPending(account.id) && broken == null) return
@@ -1402,7 +1406,8 @@ class MainActivity : AppCompatActivity() {
             background = cardBackground()
             setPadding(dp(20), dp(16), dp(20), dp(16))
         }
-        banner.addView(statusMessage(Status.WARNING, listOfNotNull("Sign-in requests paused", broken).joinToString("\n")))
+        val paused = if (named) "Sign-in requests from ${serverName(account)} paused" else "Sign-in requests paused"
+        banner.addView(statusMessage(Status.WARNING, listOfNotNull(paused, broken).joinToString("\n")))
         banner.addView(primaryButton("Reconnect").apply {
             setOnClickListener { reconnectPush(account) }
         }, fullWidthParams())
@@ -1576,8 +1581,13 @@ class MainActivity : AppCompatActivity() {
                 }, fullWidthParams())
             })
         } else {
-            sections.add(accountSection(account))
-            sections.add(pushDeliverySection(account))
+            store.accounts().forEach { sections.add(accountSection(it)) }
+            sections.add(settingsCard().apply {
+                addView(primaryButton("Add ${BuildConfig.IDENTITY_NAME} server").apply {
+                    setOnClickListener { requestPairing() }
+                }, fullWidthParams())
+            })
+            sections.add(pushDeliverySection())
         }
 
         val securitySection = settingsCard()
@@ -1622,7 +1632,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun accountSection(account: PairedAccount): View {
         val accountSection = settingsCard()
-        accountSection.addView(title("Paired Account"))
+        accountSection.addView(title(serverName(account)))
         accountSection.addView(message("Server: ${account.serverUrl}\nDevice ID: ${account.deviceId}\nDevice Name: ${account.deviceName}\nUser ID: ${account.userId ?: "N/A"}"))
 
         val systemAccount = KyIdentityAccount.of(this, account)
@@ -1637,6 +1647,7 @@ class MainActivity : AppCompatActivity() {
             else -> statusMessage(Status.WARNING, signOnState)
         })
         accountSection.addView(message(attestationSummary(account.attestedLevel, account.bootState, account.attestationReason) { branded(it) }))
+        accountSection.addView(pushStatus(account))
         if (account.canSignOn && systemAccount == null) {
             accountSection.addView(secondaryButton("Restore system account").apply {
                 setOnClickListener {
@@ -1671,11 +1682,10 @@ class MainActivity : AppCompatActivity() {
         }, fullWidthParams())
     }
 
-    private fun pushDeliverySection(account: PairedAccount): View {
+    /** [account]'s sign-in request delivery: the app's transport as this pairing sees it. */
+    private fun pushStatus(account: PairedAccount): View {
         val push = PushStore(this)
         val id = account.id
-        val section = settingsCard()
-        section.addView(title("Sign-in request delivery"))
         val unifiedPush = push.transport == PushCredential.UNIFIED_PUSH
         val status = when {
             !unifiedPush -> "Firebase"
@@ -1689,7 +1699,15 @@ class MainActivity : AppCompatActivity() {
             push.refreshPending(id) || (unifiedPush && push.unifiedPushCredential(id) == null) -> Status.WARNING
             else -> null
         }
-        section.addView(statusKind?.let { statusMessage(it, statusText) } ?: message(statusText))
+        return statusKind?.let { statusMessage(it, statusText) } ?: message(statusText)
+    }
+
+    /** The app's sign-in request delivery: one transport and distributor for every pairing; each pairing's state is on its card. */
+    private fun pushDeliverySection(): View {
+        val unifiedPush = PushStore(this).transport == PushCredential.UNIFIED_PUSH
+        val section = settingsCard()
+        section.addView(title("Sign-in request delivery"))
+        section.addView(message(if (unifiedPush) "UnifiedPush via ${UnifiedPushRegistrar.distributor(this) ?: "unknown distributor"}" else "Firebase"))
         if (unifiedPush) {
             section.addView(secondaryButton("Choose distributor").apply {
                 setOnClickListener { UnifiedPushRegistrar.pick(this@MainActivity, pairingIds()) { it?.let(::toast); renderContent() } }
@@ -2324,11 +2342,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun finishUnpair(outcome: DeviceRevokeClient.Outcome, account: PairedAccount, key: String?) {
         // An answer that arrives after this pairing was already removed or replaced must not delete the current key.
-        if (runCatching { store.account()?.deviceId }.getOrNull() != account.deviceId) return
+        if (runCatching { store.accounts().none { it.id == account.id && it.deviceId == account.deviceId } }.getOrDefault(true)) return
         if (key != DeviceSigningKey.existingPublicKeyBase64(account.id)) return
         if (outcome != DeviceRevokeClient.Outcome.REQUIRED_FACTOR) {
-            SecurityWipe.clearPush(this)
-            clearPairing()
+            if (store.accounts().size > 1) {
+                // Other servers stay paired: only this one's instance, push state, request, key and account go.
+                dropPairing(account.id)
+                runCatching { KyIdentityAccount.sync(this, store.accounts()) }
+                renderContent()
+            } else {
+                SecurityWipe.clearPush(this)
+                clearPairing()
+            }
         }
         when (outcome) {
             DeviceRevokeClient.Outcome.REVOKED -> toast("Removed from ${BuildConfig.IDENTITY_NAME}")
@@ -2363,8 +2388,13 @@ class MainActivity : AppCompatActivity() {
         MfaPushChallengeStore(this).clearAll()
     }
 
-    /** The current pairing's stored request. */
-    private fun storedChallenge() = store.account()?.let { MfaPushChallengeStore(this).load(it.id) }
+    /** The stored request that expires first, of any pairing. */
+    private fun storedChallenge(): MfaChallenge? = MfaPushChallengeStore(this).let { requests ->
+        store.accounts().mapNotNull { requests.load(it.id) }.minByOrNull { it.expiresAtEpochMs }
+    }
+
+    /** `host[:port]` of [account]'s server, as the request card shows it. */
+    private fun serverName(account: PairedAccount) = MfaMessage.origin(account.serverUrl).substringAfter("://")
 
     /** Removes one pairing locally: its key, push registration, request and entry. Its UnifiedPush instance stays, for a re-pair. */
     private fun forgetPairing(id: String) {
