@@ -219,7 +219,7 @@ class MainActivity : AppCompatActivity() {
     // Completes the AccountManager addAccount future once pairing has produced the account.
     private fun answerAddAccountIfPossible(): Boolean {
         val response = addAccountResponse ?: return false
-        val account = KyIdentityAccount.current(this) ?: return false
+        val account = store.account()?.let { KyIdentityAccount.of(this, it) } ?: return false
         addAccountResponse = null
         response.onResult(Bundle().apply {
             putString(android.accounts.AccountManager.KEY_ACCOUNT_NAME, account.name)
@@ -504,11 +504,11 @@ class MainActivity : AppCompatActivity() {
                                     // The new device and key cannot answer a request made to this server's old pairing.
                                     MfaPushChallengeStore(this).clear(account.id)
                                     if (pendingChallenge?.pairingId == account.id) pendingChallenge = null
-                                    // One server at a time until the Settings server list and per-pairing sign-on accounts land.
+                                    // One server at a time until the Settings server list lands.
                                     store.accounts().filter { it.id != account.id }.forEach { dropPairing(it.id) }
                                     store.save(account)
                                     push?.let { pushStore.markRegistered(account.id, it) }
-                                    runCatching { KyIdentityAccount.sync(this, account) }
+                                    runCatching { KyIdentityAccount.sync(this, store.accounts()) }
                                     pairingRequested = false
                                     if (answerAddAccountIfPossible() || !shown) return@onSuccess
                                     renderContent()
@@ -519,7 +519,7 @@ class MainActivity : AppCompatActivity() {
                                     if (!keyReplaced) return@onFailure showPairingError(it.message ?: "Pairing failed")
                                     // This server's device key and FCM keys are replaced, so its saved pairing cannot work.
                                     forgetPairing(id)
-                                    runCatching { KyIdentityAccount.sync(this, store.account()) }
+                                    runCatching { KyIdentityAccount.sync(this, store.accounts()) }
                                     lockSensitiveState()
                                     renderContent()
                                     if (shown) AlertDialog.Builder(this)
@@ -1625,7 +1625,7 @@ class MainActivity : AppCompatActivity() {
         accountSection.addView(title("Paired Account"))
         accountSection.addView(message("Server: ${account.serverUrl}\nDevice ID: ${account.deviceId}\nDevice Name: ${account.deviceName}\nUser ID: ${account.userId ?: "N/A"}"))
 
-        val systemAccount = KyIdentityAccount.current(this)
+        val systemAccount = KyIdentityAccount.of(this, account)
         val signOnState = when {
             !account.canSignOn -> "Suite app sign-in: off for this device (turn it on at the ${BuildConfig.IDENTITY_NAME} devices page, then unpair this phone and pair it again)"
             systemAccount != null -> "Suite app sign-in: on. KyPost and other suite apps can use this account."
@@ -1640,7 +1640,7 @@ class MainActivity : AppCompatActivity() {
         if (account.canSignOn && systemAccount == null) {
             accountSection.addView(secondaryButton("Restore system account").apply {
                 setOnClickListener {
-                    val ok = runCatching { KyIdentityAccount.sync(this@MainActivity, account) }.getOrDefault(false)
+                    val ok = runCatching { KyIdentityAccount.sync(this@MainActivity, store.accounts()) }.getOrDefault(false)
                     if (!ok) Toast.makeText(this@MainActivity, "Could not restore the system account", Toast.LENGTH_LONG).show()
                     renderContent()
                 }
