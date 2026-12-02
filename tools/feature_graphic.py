@@ -13,7 +13,8 @@ SHOT = sys.argv[1] if len(sys.argv) > 1 else "fastlane/metadata/android/en-US/im
 OUT = sys.argv[2] if len(sys.argv) > 2 else "fastlane/metadata/android/en-US/images/featureGraphic.png"
 FONT = os.environ.get("NOTO_SANS", "/usr/share/fonts/noto/NotoSans-{}.ttf")
 # The store title, from ky-ui's generated brand-build.json.
-TITLE = json.load(open("app/brand-build.json"))["products"]["kyauth"]["store"]["title"]
+with open("app/brand-build.json", encoding="utf-8") as brand:
+    TITLE = json.load(brand)["products"]["kyauth"]["store"]["title"]
 
 W, H = 1024, 500
 ACCENT, DEEP, CREAM = (191, 63, 24), (122, 36, 12), (248, 246, 240)
