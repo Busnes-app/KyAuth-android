@@ -193,6 +193,9 @@ all four TLS methods and the successful RSA-2048 direct-trust control are requir
 An aborted/incomplete bundle never establishes a pass. Gate negative controls:
 `python3 scripts/test-native-tls-gate.py`.
 
+`SharedLockTest` waits for the first window to stop and the second to resume before
+faking unlock; its initial-content and cross-window lock assertions stay intact.
+
 UI tests using `ShowOverKeyguard` wake and dismiss the unsecured keyguard before
 each test, with a bounded wait for dismissal; secure devices keep their credential
 and skip dismissal. Clipboard
