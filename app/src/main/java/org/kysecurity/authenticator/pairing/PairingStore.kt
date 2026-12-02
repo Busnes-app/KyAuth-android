@@ -115,8 +115,9 @@ class PairingStore(context: Context) {
     /**
      * Moves a single-pairing store into the list, in one commit. A flat key next to a list means an
      * older build ran after a downgrade and rewrote the shared push state and the frozen key, so the
-     * list is obsolete: the older build's pairing, if it still has one, replaces it, and the dropped
-     * pairings' keys are deleted after the commit.
+     * list is obsolete: the older build's pairing, if it still has one, replaces it. After the commit
+     * the dropped pairings' keys are deleted and their push credentials stay staged to their servers,
+     * as [remove] leaves them.
      */
     private fun migrate() {
         if (LEGACY_KEYS.none { preferences.contains(it) }) return
@@ -131,7 +132,10 @@ class PairingStore(context: Context) {
             }
         }
         edit.commit()
-        dropped.forEach { DeviceSigningKey.deleteKey(it.id) }
+        dropped.forEach {
+            stage(it.id, it.serverUrl)
+            DeviceSigningKey.deleteKey(it.id)
+        }
     }
 
     internal companion object {
