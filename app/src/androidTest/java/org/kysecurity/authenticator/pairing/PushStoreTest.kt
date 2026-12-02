@@ -246,6 +246,35 @@ class PushStoreTest {
         assertTrue(store.refreshPending("uuid"))
     }
 
+    /** Single-pairing push prefs holding only a UnifiedPush endpoint, as an older build leaves them. */
+    private fun legacyEndpoint() = context.getSharedPreferences("push", Context.MODE_PRIVATE).edit().clear()
+        .putString("transport", PushCredential.UNIFIED_PUSH)
+        .putString("up_transport", PushCredential.UNIFIED_PUSH).putString("up_token", "https://push.example.net/legacy")
+        .putString("up_p256dh", "p256dh-legacy").putString("up_auth", "auth-legacy")
+        .commit()
+
+    @Test fun unpairedLegacyEndpointIsNotOfferedToTheNextPairing() {
+        legacyEndpoint() // an older build's failed pairing may already have sent it to some server
+        PushStore(context)
+        val id = PairingStore(context).idFor("https://y.example")
+        SecurityWipe.stagePairing(context, id, "https://y.example")
+        val offered = PushStore(context).unifiedPushCredential(id)
+        assertNotEquals("https://push.example.net/legacy", offered?.token)
+        assertNotEquals("auth-legacy", offered?.auth)
+        assertNotEquals("p256dh-legacy", offered?.p256dh)
+    }
+
+    @Test fun pairedLegacyEndpointStaysWithItsServerOnly() {
+        PairingStore(context).save(PairedAccount("https://x.example", "d1", "Pixel"))
+        legacyEndpoint()
+        PushStore(context)
+        SecurityWipe.stagePairing(context, PairedAccount.LEGACY_ID, "https://x.example") // a re-pair keeps it
+        assertEquals("https://push.example.net/legacy", PushStore(context).unifiedPushCredential(PairedAccount.LEGACY_ID)?.token)
+        PairingStore(context).remove(PairedAccount.LEGACY_ID)
+        SecurityWipe.stagePairing(context, PairingStore(context).idFor("https://y.example"), "https://y.example")
+        assertNull(PushStore(context).unifiedPushCredential(PairedAccount.LEGACY_ID))
+    }
+
     @Test fun unpairedStateKeepsOnlyTheEndpoint() {
         context.getSharedPreferences("push", Context.MODE_PRIVATE).edit().clear()
             .putString("up_transport", PushCredential.UNIFIED_PUSH).putString("up_token", "https://push.example.net/up")

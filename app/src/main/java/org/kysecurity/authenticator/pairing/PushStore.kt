@@ -17,7 +17,7 @@ class PushStore(context: Context) {
     private val preferences = context.getSharedPreferences("push", Context.MODE_PRIVATE)
 
     init {
-        synchronized(LOCK) { migrate { PairingStore(context).account()?.id } }
+        synchronized(LOCK) { migrate(PairingStore(context)) }
     }
 
     var transport: String
@@ -134,14 +134,18 @@ class PushStore(context: Context) {
 
     /**
      * Moves the single-pairing layout of older builds to per-id keys, in one commit. The endpoint
-     * belongs to connector instance `default`; the registration and FCM keys to the one pairing
-     * [owner] names, or nobody. A pairing whose id is not `default` has no endpoint of its own on
-     * UnifiedPush, so it must reconnect.
+     * belongs to connector instance `default`; the registration and FCM keys to the one pairing, or
+     * nobody. A pairing whose id is not `default` has no endpoint of its own on UnifiedPush, so it
+     * must reconnect. The endpoint is staged first to the server it was offered to: the pairing's,
+     * or, unpaired, an unknown one (an older build's failed pairing may have sent it), so no pairing
+     * reuses it without retiring it. Staged before the commit, so an interrupted migration stages again.
      */
-    private fun migrate(owner: () -> String?) {
+    private fun migrate(pairings: PairingStore) {
         if (OLD_KEYS.none { key -> preferences.all.keys.any { it == key || it.startsWith(key + "_") } }) return
-        val id = owner()
+        val owner = pairings.account()
+        val id = owner?.id
         val all = preferences.all
+        if (all.keys.any { it.startsWith("up_") }) pairings.stage(PairedAccount.LEGACY_ID, owner?.serverUrl)
         val edit = preferences.edit()
         for ((key, value) in all) {
             val target = when {

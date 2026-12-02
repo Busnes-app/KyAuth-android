@@ -82,9 +82,13 @@ class PairingStore(context: Context) {
         staged().optString(id).let { it.isNotEmpty() && it != MfaMessage.origin(serverUrl) }
     }
 
-    /** Records that [id]'s push credentials are about to be offered to [serverUrl]. */
-    fun stage(id: String, serverUrl: String): Unit = synchronized(LOCK) {
-        preferences.edit().putString(STAGED, staged().put(id, MfaMessage.origin(serverUrl)).toString()).commit()
+    /**
+     * Records that [id]'s push credentials are about to be offered to [serverUrl], or were offered to
+     * a server nobody knows (null): then every server finds them [stagedElsewhere].
+     */
+    fun stage(id: String, serverUrl: String?): Unit = synchronized(LOCK) {
+        val origin = serverUrl?.let(MfaMessage::origin) ?: UNKNOWN_ORIGIN
+        preferences.edit().putString(STAGED, staged().put(id, origin).toString()).commit()
     }
 
     private fun staged() = JSONObject(preferences.getString(STAGED, null) ?: "{}")
@@ -145,6 +149,7 @@ class PairingStore(context: Context) {
         private const val IDENTIFIERS = "installation_ids"
         private const val NEXT_ID = "next_id"
         private const val STAGED = "staged_origins"
+        private const val UNKNOWN_ORIGIN = "unknown"
         private val LEGACY_KEYS = listOf(
             "server_url", "device_id", "device_name", "username", "user_id", "can_sign_on",
             "attested_level", "boot_state", "attestation_reason", "installation_id",
