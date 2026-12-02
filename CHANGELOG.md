@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.2 — pending
+
+- Refresh Android Gradle Plugin to `9.5.3` and Gradle to `9.9.3`, verifying the wrapper archive with its official SHA-256. Increase the Android version code to `11`. No account, key, stored-data or configuration migration is required.
+
 ## 0.6.1.1 — pending
 
 - Make portrait screen support optional so Google Play does not exclude devices
