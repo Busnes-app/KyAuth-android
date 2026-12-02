@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import org.kysecurity.authenticator.BuildConfig
 import org.kysecurity.authenticator.MainActivity
 import org.kysecurity.authenticator.R
 import org.kysecurity.authenticator.pairing.PairedAccount
@@ -28,7 +29,7 @@ object IncomingPush {
     fun handle(context: Context, data: Map<String, String>) {
         val challenge = challenge(data, PairingStore(context).account()) ?: return
         MfaPushChallengeStore(context).save(challenge)
-        notify(context, challenge.challengeId.hashCode(), "KyAuth sign-in request", "Tap to review the sign-in request.")
+        notify(context, challenge.challengeId.hashCode(), "${BuildConfig.BRAND_NAME} sign-in request", "Tap to review the sign-in request.")
     }
 
     /** Only the paired server, device and account are accepted; anything else is null. */
@@ -60,10 +61,10 @@ object IncomingPush {
     }.getOrNull()
 
     fun notifyReconnect(context: Context) =
-        notify(context, RECONNECT_NOTIFICATION_ID, "Reconnect sign-in requests", "Open KyAuth to keep receiving sign-in requests.")
+        notify(context, RECONNECT_NOTIFICATION_ID, "Reconnect sign-in requests", "Open ${BuildConfig.BRAND_NAME} to keep receiving sign-in requests.")
 
     fun ensureChannel(context: Context) {
-        val channel = NotificationChannel(CHANNEL_ID, "KyAuth sign-in requests", NotificationManager.IMPORTANCE_HIGH)
+        val channel = NotificationChannel(CHANNEL_ID, "${BuildConfig.BRAND_NAME} sign-in requests", NotificationManager.IMPORTANCE_HIGH)
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 

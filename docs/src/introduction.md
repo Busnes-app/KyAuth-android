@@ -1,6 +1,6 @@
-# KyAuth for Android manual
+# Zentri.me Auth for Android manual
 
-Android TOTP codes, number-matched KyIdentity push MFA and account sign-on for supported suite apps. Requires Android 12 or later and a secure screen lock. The app is an authenticator, not a password manager.
+Android TOTP codes, number-matched Zentri.me Account push MFA and account sign-on for supported suite apps. Requires Android 12 or later and a secure screen lock. The app is an authenticator, not a password manager.
 
 Start with [Getting started](getting-started.md), then [Everyday tasks](using.md).
 Use [Troubleshooting](troubleshooting.md) when something fails. [Reference](reference.md)

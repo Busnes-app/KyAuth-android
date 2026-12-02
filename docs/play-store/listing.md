@@ -6,44 +6,44 @@ Plain text: Play does not render Markdown. Limits are 80 characters for the shor
 ## Short description
 
 ```text
-Approve KyIdentity sign-ins and keep one-time codes, locked to your phone.
+Push MFA for Zentri.me Account sign-ins and one-time codes locked to your phone.
 ```
 
 ## Full description
 
 ```text
-KyAuth is the authenticator for KyIdentity, the self-hosted sign-in server in the KySecurity suite. Pair your phone with your KyIdentity server once, then approve sign-ins and keep one-time codes on a device that only you can unlock.
+Zentri.me Auth is the authenticator for Zentri.me Account, the sign-in service of the Zentri.me suite. Pair your phone with your Zentri.me Account once, then approve sign-ins and keep one-time codes on a device that only you can unlock.
 
-Sign-in approvals and app sign-in need a KyIdentity server. One-time codes do not: tap Use KyAuth without KyIdentity on the first screen. To see sign-in requests in action without a server, tap Try demo, with nothing sent anywhere.
+Sign-in approvals and app sign-in need a Zentri.me Account. One-time codes do not: tap Use Zentri.me Auth without Zentri.me Account on the first screen. To see sign-in requests in action without a server, tap Try demo, with nothing sent anywhere.
 
 SIGN-IN APPROVALS
-• When you sign in to KyIdentity, KyAuth shows the request with the server and account it came from.
+• When you sign in to your Zentri.me Account, Zentri.me Auth shows the request with the server and account it came from.
 • Type the two-digit number shown on your sign-in screen, then confirm with your fingerprint or screen lock. A wrong number counts as a denial.
-• Answer a request even while KyAuth is locked, with a single prompt.
+• Answer a request even while Zentri.me Auth is locked, with a single prompt.
 • Requests come through Firebase or, if you prefer, UnifiedPush with a distributor you choose, such as ntfy. UnifiedPush requests are end-to-end encrypted: the distributor never sees what they say.
 • Answers go only to the server this phone is paired with.
 
 ONE-TIME CODES
 • Add accounts by scanning a QR code or typing the secret key, with an optional website and notes.
-• Codes are generated on the phone and stored in an encrypted vault that opens only with your biometrics, screen lock or, if you set one, KyAuth's PIN.
-• Tap a code to copy it. The copy is marked sensitive and is cleared when the code expires, if it is still on the clipboard; after you switch apps, when you next return to KyAuth.
+• Codes are generated on the phone and stored in an encrypted vault that opens only with your biometrics, screen lock or, if you set one, Zentri.me Auth's PIN.
+• Tap a code to copy it. The copy is marked sensitive and is cleared when the code expires, if it is still on the clipboard; after you switch apps, when you next return to Zentri.me Auth.
 
 SIGN IN TO SUITE APPS
-KySecurity apps such as KyPost can sign you in through KyAuth, with one fingerprint per sign-in and no password to type.
+Zentri.me apps such as Zentri.me Mail can sign you in through Zentri.me Auth, with one fingerprint per sign-in and no password to type.
 
 BUILT TO STAY LOCKED
-• KyAuth locks as soon as it leaves the screen, and after a period of inactivity you choose.
-• Add an optional PIN as another way to unlock. After five wrong PINs, KyAuth erases its data.
-• Screenshots and Android backup are blocked, and KyAuth connects to your server only over HTTPS.
+• Zentri.me Auth locks as soon as it leaves the screen, and after a period of inactivity you choose.
+• Add an optional PIN as another way to unlock. After five wrong PINs, Zentri.me Auth erases its data.
+• Screenshots and Android backup are blocked, and Zentri.me Auth connects to your server only over HTTPS.
 • No ads and no analytics SDK. Firebase is used only to deliver sign-in requests, and you can switch to UnifiedPush instead.
 
 GOOD TO KNOW
-• Your codes have no backup, export or sync, by design: they exist only on this phone. Keep each site's recovery codes somewhere safe, and keep your KyIdentity recovery codes in case you lose the phone.
-• KyAuth is not a password manager.
+• Your codes have no backup, export or sync, by design: they exist only on this phone. Keep each site's recovery codes somewhere safe, and keep your Zentri.me Account recovery codes in case you lose the phone.
+• Zentri.me Auth is not a password manager.
 • Requires Android 12 or newer and a screen lock (PIN, pattern or password).
 • Choose from six theme pairs, in light, dark, or following your system.
 
-KyAuth is open source under the MIT license.
+Zentri.me Auth is open source under the MIT license.
 ```
 
 ## Privacy policy
@@ -69,7 +69,7 @@ https://busnes.app/privacy.html
 
 ```text
 First public release.
-• Approve KyIdentity sign-ins with a two-digit number and your fingerprint or screen lock.
+• Approve Zentri.me Account sign-ins with a two-digit number and your fingerprint or screen lock.
 • One-time codes in an encrypted vault that opens only with your biometrics or screen lock.
 • Sign-in requests over Firebase or UnifiedPush.
 • Try demo on the first screen shows the app without a server.

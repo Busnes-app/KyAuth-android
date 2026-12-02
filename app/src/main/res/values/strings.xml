@@ -1,31 +1,31 @@
-<resources>
-    <string name="app_name">KyAuth</string>
-    <string name="signon_account_label">KyIdentity</string>
-    <string name="pairing_title">Pair KyIdentity</string>
-    <string name="app_status">KyAuth is locked. Pair a KyIdentity account to begin.</string>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Branded strings take the app name as %1$s and the identity server as %2$s, via Context.branded.
+         Gradle generates app_name (launcher label) and identity_name from ky-ui brand-build.json.
+         A string that skips %1$s ignores StringFormatCount: Context.branded always passes both names. -->
+    <string name="pairing_title" tools:ignore="StringFormatCount">Pair %2$s</string>
+    <string name="app_status">%1$s is locked. Pair a %2$s account to begin.</string>
     <string name="tab_totp">Vault</string>
     <string name="tab_settings">Settings</string>
     <string name="tab_lock">Lock</string>
     <string name="scan_qr">Scan QR code</string>
     <string name="add_manually">Add manually</string>
-    <string name="unlock_title">Unlock KyAuth</string>
+    <string name="unlock_title">Unlock %1$s</string>
     <string name="unlock_biometrics">Unlock with Biometrics</string>
     <string name="unlock_pin">Enter PIN</string>
     <string name="unpair_account">Unpair Account</string>
-    <string name="unpair_confirm">Unpair this device from KyIdentity? Your TOTP codes stay in KyAuth on this phone.</string>
-    <string name="fcm_unavailable">Could not get a Firebase push token (%1$s). Without Google Play services, use KyAuth\'s F-Droid build from the GitHub release, which uses UnifiedPush.</string>
-    <string name="unpair_required_factor">KyIdentity needs this phone as your sign-in factor, so it is still paired. Add another factor in KyIdentity first, then unpair.</string>
-    <string name="unpair_not_revoked">KyIdentity did not confirm the removal, so it may still list this phone. Remove it on your KyIdentity devices page.</string>
-    <string name="reset_kyauth">Reset KyAuth</string>
-    <string name="reset_kyauth_message">Erases every code, the PIN and the pairing on this phone. It cannot be undone. Remove this phone on your KyIdentity devices page afterwards, then pair again.</string>
+    <string name="unpair_confirm">Unpair this device from %2$s? Your TOTP codes stay in %1$s on this phone.</string>
+    <string name="fcm_unavailable" tools:ignore="StringFormatCount">Could not get a Firebase push token (%3$s). Without Google Play services, use %1$s\'s F-Droid build from the GitHub release, which uses UnifiedPush.</string>
+    <string name="unpair_required_factor" tools:ignore="StringFormatCount">%2$s needs this phone as your sign-in factor, so it is still paired. Add another factor in %2$s first, then unpair.</string>
+    <string name="unpair_not_revoked" tools:ignore="StringFormatCount">%2$s did not confirm the removal, so it may still list this phone. Remove it on your %2$s devices page.</string>
+    <string name="reset_kyauth">Reset %1$s</string>
+    <string name="reset_kyauth_message" tools:ignore="StringFormatCount">Erases every code, the PIN and the pairing on this phone. It cannot be undone. Remove this phone on your %2$s devices page afterwards, then pair again.</string>
     <string name="reset_kyauth_confirm">Erase everything</string>
     <string name="change_pin">Change PIN</string>
     <string name="enable_pin">Allow PIN unlock</string>
-    <string name="enable_pin_explained">The PIN is another way to unlock KyAuth, not an extra factor: your fingerprint or screen lock still opens KyAuth on its own.</string>
+    <string name="enable_pin_explained">The PIN is another way to unlock %1$s, not an extra factor: your fingerprint or screen lock still opens %1$s on its own.</string>
     <string name="lock_now">Lock Now</string>
     <string name="copy_code">Code copied to clipboard</string>
     <string name="no_totp_entries">No TOTP entries. Tap + to add an account.</string>
-    <string name="about_title">KyAuth</string>
     <string name="about_version_badge">v%1$s</string>
     <string name="about_body">Developed by Busnes.app\n©%1$d - Licensed under the MIT License</string>
     <string name="about_license_label">MIT License</string>
@@ -34,15 +34,15 @@
     <string name="about_no_browser">No browser to open the link</string>
     <string name="totp_code_unavailable">Unavailable</string>
     <string name="totp_secret_too_short">This secret is too short. Set up two-step verification again with the account provider.</string>
-    <string name="totp_delete_confirm">This removes its secret from this phone and cannot be undone. KyAuth has no backup: without this code you will need the site\'s recovery codes to sign in.</string>
+    <string name="totp_delete_confirm">This removes its secret from this phone and cannot be undone. %1$s has no backup: without this code you will need the site\'s recovery codes to sign in.</string>
     <string name="totp_short_key">Short key: this service issued fewer than 128 bits. Codes still work.</string>
     <string name="totp_expiry">Tap to copy  ·  expires in %1$d s</string>
     <string name="cancel">Cancel</string>
-    <string name="pairing_failed_key_replaced">Pairing failed: %1$s. This phone had already replaced its device key, so it is no longer paired with KyIdentity. Pair it again.</string>
+    <string name="pairing_failed_key_replaced" tools:ignore="StringFormatCount">Pairing failed: %3$s. This phone had already replaced its device key, so it is no longer paired with %2$s. Pair it again.</string>
     <string name="attested_strongbox">Attested: StrongBox</string>
     <string name="attested_tee">Attested: TEE</string>
     <string name="attested_none">Not attested. Pair again to attest this phone.</string>
-    <string name="attested_none_server">Not attested. This KyIdentity server does not check attestation yet.</string>
+    <string name="attested_none_server" tools:ignore="StringFormatCount">Not attested. This %2$s server does not check attestation yet.</string>
     <string name="attested_none_keystore">Not attested. This phone\'s keystore cannot attest keys, so pairing again will not help.</string>
     <string name="attested_none_refused">Not attested. The server did not accept this build\'s attestation. Pairing again will not help until the server trusts this build.</string>
     <string name="boot_locked">Bootloader locked.</string>
@@ -54,9 +54,9 @@
     <string name="vault_locked">VAULT LOCKED</string>
     <string name="unlock_your_vault">Unlock your vault</string>
     <string name="unlock_unpaired">Authenticate to access your codes.</string>
-    <string name="use_without_kyidentity">Use KyAuth without KyIdentity</string>
-    <string name="pair_with_kyidentity">Pair with KyIdentity</string>
-    <string name="pair_with_kyidentity_message">Not paired. Pair with KyIdentity to approve sign-in requests and sign in to suite apps. Your codes stay in Vault.</string>
+    <string name="use_without_kyidentity">Use %1$s without %2$s</string>
+    <string name="pair_with_kyidentity" tools:ignore="StringFormatCount">Pair with %2$s</string>
+    <string name="pair_with_kyidentity_message" tools:ignore="StringFormatCount">Not paired. Pair with %2$s to approve sign-in requests and sign in to suite apps. Your codes stay in Vault.</string>
     <string name="paired_to">Paired to %1$s\nAuthenticate to access your codes and sign-in approvals.</string>
     <string name="pin_retry_wait">Too many failed attempts. Try again in %1$d seconds.</string>
     <string name="pin_attempts_remaining">Failed attempt. %1$d attempts remaining before automatic data wipe.</string>
@@ -73,7 +73,7 @@
     <string name="signon_biometric_subtitle">Sign in to %1$s</string>
     <string name="demo_try">Try demo</string>
     <string name="demo_title">Demo mode</string>
-    <string name="demo_settings_message">Codes and sign-in requests here are simulated. Nothing is saved and nothing leaves this phone. Exit the demo to pair with KyIdentity.</string>
+    <string name="demo_settings_message" tools:ignore="StringFormatCount">Codes and sign-in requests here are simulated. Nothing is saved and nothing leaves this phone. Exit the demo to pair with %2$s.</string>
     <string name="demo_exit">Exit demo</string>
     <string name="demo_push_received">Demo sign-in request received</string>
     <string name="demo_push_hint">Demo: the sign-in screen shows %1$s.</string>

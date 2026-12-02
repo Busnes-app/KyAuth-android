@@ -14,6 +14,7 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509ExtendedTrustManager
+import org.kysecurity.authenticator.BuildConfig
 
 /** Per-connection policy; never changes the process-wide trust used by push SDKs. */
 internal object ServerTls {
@@ -41,7 +42,7 @@ internal object ServerTls {
             // The platform-built path includes its selected anchor; the wire chain may omit it.
             val trusted = extensions.checkServerTrusted(chain, authType, host)
             if (trusted.isEmpty() || trusted.any { !meetsFloor(it.publicKey) }) {
-                throw CertificateException("TLS certificate key is below KyAuth's strength requirement")
+                throw CertificateException("TLS certificate key is below ${BuildConfig.BRAND_NAME}'s strength requirement")
             }
         }
 
