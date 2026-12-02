@@ -8,9 +8,12 @@ data class MfaChallenge(
     val username: String? = null,
     val purpose: String,
     val expiresAtEpochMs: Long,
+    /** The pairing the request came to; only its device key answers it. */
+    val pairingId: String,
 ) {
     init {
         require(challengeId.isNotBlank()) { "Challenge ID is required" }
+        require(pairingId.isNotBlank()) { "Pairing ID is required" }
         require(serverUrl.isNotBlank()) { "Server URL is required" }
     }
 

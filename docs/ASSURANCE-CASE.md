@@ -69,8 +69,10 @@ KyAuth open. Both are inside every boundary here. Server-side issues belong to
    The PIN pairing row is open; see Residual risk.
 
 2. **Push services → KyAuth.** Both push services hand data only to `mfa/IncomingPush.kt`. A sealed
-   FCM push is decrypted with RFC 8291 (`mfa/WebPush.kt`) using keys only this pairing holds. A
-   plaintext FCM push is accepted only while the pairing has no keys
+   FCM push is decrypted with RFC 8291 (`mfa/WebPush.kt`) using keys only one pairing holds, and
+   goes to that pairing. Each pairing has its own FCM keys and its own UnifiedPush instance, so one
+   KyIdentity server cannot send a request that another pairing accepts. A plaintext FCM push is
+   accepted only by the pairing it names, and only while that pairing has no keys
    (`PushStore.acceptsPlaintextFcm`). A request must name this device and account, and must expire
    within 10 minutes (`MfaPushChallengeStore.MAX_EXPIRES_AFTER_MS`). An answer goes only to the
    paired server; a `serverUrl` in the push is ignored.

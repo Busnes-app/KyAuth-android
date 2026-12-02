@@ -91,6 +91,33 @@ class SealedFcmPushTest {
     )
     private val sealed = mapOf("type" to "mfa_challenge", "kyauth" to PushVectors.SERVER_SEALED)
 
+    private val stranger = PairedAccount("https://other.example", "dev-9", "Pixel", userId = "user-9", id = "p9")
+    private val mine = paired.copy(id = "p1")
+
+    @Test
+    fun sealedPushGoesToThePairingWhoseKeysOpenIt() {
+        val keysOf = mapOf("p9" to PushKeys.generate(), "p1" to keys)
+        val (to, fields) = IncomingPush.fcmRoute(sealed, listOf(stranger, mine), keysOf::get) { false }!!
+        assertEquals("p1", to.id)
+        assertEquals("p1", IncomingPush.challenge(fields, to, now)!!.pairingId)
+        // Another pairing's challenge parse refuses it even if routing were wrong.
+        assertNull(IncomingPush.challenge(fields, stranger, now))
+    }
+
+    @Test
+    fun sealedPushNoPairingCanOpenIsDropped() {
+        val keysOf = mapOf("p9" to PushKeys.generate())
+        assertNull(IncomingPush.fcmRoute(sealed, listOf(stranger, mine), keysOf::get) { true })
+    }
+
+    @Test
+    fun plaintextPushGoesOnlyToTheKeylessPairingItNames() {
+        val (to, _) = IncomingPush.fcmRoute(plaintext, listOf(stranger, mine), { null }) { true }!!
+        assertEquals("p1", to.id)
+        assertNull(IncomingPush.fcmRoute(plaintext, listOf(stranger, mine), { null }) { it != "p1" })
+        assertNull(IncomingPush.fcmRoute(plaintext, listOf(stranger), { null }) { true })
+    }
+
     /** The whole FCM receive path against KyIdentity's own sealing. */
     @Test
     fun opensServerSealedChallenge() {

@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,6 +74,22 @@ class PairingStoreMigrationTest {
     }
 
     @Test
+    fun newPairingTakesTheFirstIdThenAStableNextId() {
+        prefs.edit().clear().commit()
+        val store = PairingStore(context)
+        assertEquals(PairedAccount.LEGACY_ID, store.newId())
+        store.save(PairedAccount("https://a.example", "d1", "Pixel", id = store.idFor("https://a.example")))
+        val next = store.newId()
+        assertNotEquals(PairedAccount.LEGACY_ID, next)
+        assertEquals(next, store.newId()) // stable until used: its UnifiedPush instance is registered ahead
+        assertEquals(next, store.idFor("https://b.example"))
+        store.save(PairedAccount("https://b.example", "d2", "Pixel", id = next))
+        assertNotEquals(next, store.newId())
+        store.remove(PairedAccount.LEGACY_ID)
+        assertEquals(PairedAccount.LEGACY_ID, store.newId())
+    }
+
+    @Test
     fun downgradedPairingBecomesTheOnlyPairing() {
         prefs.edit().clear().commit()
         val dropped = "migration-test-dropped"
@@ -82,6 +99,18 @@ class PairingStoreMigrationTest {
             .putString("device_name", "Pixel").commit()
         assertEquals(listOf("d1"), PairingStore(context).accounts().map { it.deviceId })
         assertNull(DeviceSigningKey.existingPublicKeyBase64(dropped))
+    }
+
+    @Test
+    fun pairingsDroppedByMigrationStayStagedToTheirServer() {
+        prefs.edit().clear().commit()
+        // A pairing migrated from a single-pairing build: its push credentials were never staged.
+        PairingStore(context).save(PairedAccount("https://x.example", "d1", "Pixel"))
+        prefs.edit().putString("installation_id", "install-old").commit() // a downgrade paired, then unpaired
+        val store = PairingStore(context)
+        assertEquals(emptyList<PairedAccount>(), store.accounts())
+        assertTrue(store.stagedElsewhere(PairedAccount.LEGACY_ID, "https://y.example"))
+        assertFalse(store.stagedElsewhere(PairedAccount.LEGACY_ID, "https://x.example"))
     }
 
     @Test

@@ -8,7 +8,7 @@ import org.junit.Test
 class RequestCardTextTest {
     private fun challenge(serverUrl: String = "https://auth.example", username: String? = null) = MfaChallenge(
         challengeId = "c1", decoyDigits = emptyList(), serverUrl = serverUrl, username = username,
-        purpose = "login", expiresAtEpochMs = 0,
+        purpose = "login", expiresAtEpochMs = 0, pairingId = "p1",
     )
 
     @Test

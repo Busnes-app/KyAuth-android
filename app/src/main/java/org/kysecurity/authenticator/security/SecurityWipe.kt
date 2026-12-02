@@ -3,7 +3,9 @@ package org.kysecurity.authenticator.security
 import android.app.NotificationManager
 import android.content.Context
 import org.kysecurity.authenticator.pairing.ChannelPush
+import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
+import org.kysecurity.authenticator.pairing.PushStore
 import org.kysecurity.authenticator.pairing.UnifiedPushRegistrar
 import java.security.KeyStore
 
@@ -63,18 +65,35 @@ object SecurityWipe {
     )
 
     /**
-     * Push delivery state, for wipe and unpair. The connector's unregister deletes the instance's
-     * registration and WebPush keys, and its distributor once no instance is left. Its database
+     * Push delivery state, for wipe and unpair. The connector's unregister deletes each instance's
+     * registration and WebPush keys (one instance per pairing id, plus `default`, the first one an
+     * unpaired phone registers), and its distributor once no instance is left. Its database
      * is not deleted by file: the connector holds it open as a process-wide singleton, and later
      * registrations would write to the unlinked file and lose their keys at the next start.
      */
     fun clearPush(context: Context) {
-        runCatching { UnifiedPushRegistrar.unregister(context) }
+        val instances = runCatching { PairingStore(context).accounts().map { it.id } + PushStore(context).ids() }.getOrDefault(emptyList())
+        (instances + PairedAccount.LEGACY_ID).toSet().forEach { runCatching { UnifiedPushRegistrar.unregister(context, it) } }
         ChannelPush.forget()
         runCatching { context.deleteSharedPreferences("push") }
         // Cleared, not deleted: deleting drops the cached prefs a window observes, and later requests would not show.
         runCatching { context.getSharedPreferences("mfa_push_challenge", Context.MODE_PRIVATE).edit().clear().commit() }
         runCatching { context.getSystemService(NotificationManager::class.java).cancelAll() }
+    }
+
+    /**
+     * Binds [id]'s push credentials to [serverUrl] before a pairing attempt sends them. Credentials
+     * another server may already hold are retired first (instance unregistered, push state cleared),
+     * so this server gets a fresh endpoint and keys. Retired before staging: an attempt that dies in
+     * between retires them again next time.
+     */
+    fun stagePairing(context: Context, id: String, serverUrl: String) {
+        val store = PairingStore(context)
+        if (store.stagedElsewhere(id, serverUrl)) {
+            runCatching { UnifiedPushRegistrar.unregister(context, id) }
+            PushStore(context).forget(id)
+        }
+        store.stage(id, serverUrl)
     }
 
     /**

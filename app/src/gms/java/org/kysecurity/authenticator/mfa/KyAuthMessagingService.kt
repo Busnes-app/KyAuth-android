@@ -9,17 +9,12 @@ import org.kysecurity.authenticator.pairing.PushStore
 
 class KyAuthMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
-        val paired = PairingStore(this).account() != null
-        if (PushStore(this).tokenChanged(paired, PushCredential(PushCredential.FCM, token))) IncomingPush.notifyReconnect(this)
+        val ids = PairingStore(this).accounts().map { it.id }
+        if (PushStore(this).fcmTokenChanged(PushCredential(PushCredential.FCM, token), ids)) IncomingPush.notifyReconnect(this)
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        val data = IncomingPush.fcmData(this, message.data)
-        if (data == null) {
-            Log.w(TAG, "Dropping FCM message that is not sealed to this pairing")
-            return
-        }
-        IncomingPush.handle(this, data)
+        if (!IncomingPush.handleFcm(this, message.data)) Log.w(TAG, "Dropping FCM message that no pairing accepts")
     }
 
     private companion object {

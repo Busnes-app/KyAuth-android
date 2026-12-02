@@ -7,105 +7,164 @@ import org.kysecurity.authenticator.pairing.PushCredential.Companion.FCM
 import org.kysecurity.authenticator.pairing.PushCredential.Companion.UNIFIED_PUSH
 import org.kysecurity.authenticator.security.PushKeyWrap
 
-/** Push delivery state (prefs "push"). The registered credential is only what KyIdentity acknowledged with a 2xx. */
+/**
+ * Push delivery state (prefs "push"). The transport and the FCM token are the app's; everything else
+ * is per pairing id, under keys `{id}/...`: the UnifiedPush endpoint and broken reason of the
+ * connector instance named by that id, the registered credential (only what KyIdentity acknowledged
+ * with a 2xx), the refresh-pending flag and the FCM push keys.
+ */
 class PushStore(context: Context) {
     private val preferences = context.getSharedPreferences("push", Context.MODE_PRIVATE)
+
+    init {
+        synchronized(LOCK) { migrate(PairingStore(context)) }
+    }
 
     var transport: String
         get() = if (!BuildConfig.HAS_FCM) UNIFIED_PUSH else preferences.getString("transport", null) ?: FCM
         set(value) {
             require(value == UNIFIED_PUSH || (value == FCM && BuildConfig.HAS_FCM)) { "Transport unavailable in this build" }
-            preferences.edit().putString("transport", value).remove("broken").apply()
+            preferences.edit().putString("transport", value)
+                .apply { preferences.all.keys.filter { it.endsWith("/broken") }.forEach { remove(it) } }
+                .apply()
         }
 
-    /** The distributor's latest endpoint, or null when there is none or delivery broke since. */
-    fun unifiedPushCredential(): PushCredential? =
-        if (broken() != null) null else preferences.credential("up")
+    /** Pairing ids with any stored state, so a wipe can unregister their UnifiedPush instances. */
+    fun ids(): Set<String> = preferences.all.keys.mapNotNull { it.substringBefore('/', "").ifEmpty { null } }.toSet()
 
-    fun registered(): PushCredential? = preferences.credential("registered")
+    /** The distributor's latest endpoint for [id]'s instance, or null when there is none or delivery broke since. */
+    fun unifiedPushCredential(id: String): PushCredential? =
+        if (broken(id) != null) null else preferences.credential("$id/up")
 
-    fun refreshPending(): Boolean = preferences.getBoolean("refresh_pending", false)
+    fun registered(id: String): PushCredential? = preferences.credential("$id/registered")
 
-    fun broken(): String? = preferences.getString("broken", null)
+    fun refreshPending(id: String): Boolean = preferences.getBoolean("$id/refresh_pending", false)
 
-    /** This pairing's FCM push keys, or null for a pairing made before KyAuth sent them. */
-    fun fcmKeys(): PushKeys? = preferences.getString("fcm_keys", null)
+    fun broken(id: String): String? = preferences.getString("$id/broken", null)
+
+    /** [id]'s FCM push keys, or null for a pairing made before KyAuth sent them. */
+    fun fcmKeys(id: String): PushKeys? = preferences.getString("$id/fcm_keys", null)
         ?.let { sealed -> runCatching { PushKeys.decode(String(PushKeyWrap.open(sealed), Charsets.UTF_8)) }.getOrNull() }
 
-    /** Fresh FCM keys for a new pairing: the previous pairing's must never open this one's pushes. */
-    fun newFcmKeys(): PushKeys = synchronized(LOCK) {
+    /** Fresh FCM keys for a pairing: no other pairing's, and no earlier pairing's, open its pushes. */
+    fun newFcmKeys(id: String): PushKeys = synchronized(LOCK) {
         PushKeys.generate().also { keys ->
-            preferences.edit().putString("fcm_keys", PushKeyWrap.seal(keys.encode().toByteArray(Charsets.UTF_8))).commit()
+            preferences.edit().putString("$id/fcm_keys", PushKeyWrap.seal(keys.encode().toByteArray(Charsets.UTF_8))).commit()
         }
     }
 
     /** Keys for an FCM refresh. A pairing that has none gets them now, so the refresh upgrades it to sealed pushes. */
-    fun fcmKeysForRefresh(): PushKeys = synchronized(LOCK) { fcmKeys() ?: newFcmKeys() }
+    fun fcmKeysForRefresh(id: String): PushKeys = synchronized(LOCK) { fcmKeys(id) ?: newFcmKeys(id) }
 
     /**
-     * Plaintext FCM is accepted only while KyIdentity holds no keys for this device (a pairing made
+     * Plaintext FCM is accepted only while KyIdentity holds no keys for this pairing (one made
      * before KyAuth sent them, not yet refreshed). Once it does, a plaintext challenge can only
      * have been made by the relay or Firebase, so it is refused.
      */
-    fun acceptsPlaintextFcm(): Boolean = registered()?.p256dh == null
+    fun acceptsPlaintextFcm(id: String): Boolean = registered(id)?.p256dh == null
 
-    /** Records a new credential from a transport; true when KyIdentity now holds a stale one. */
-    fun tokenChanged(paired: Boolean, current: PushCredential): Boolean = synchronized(LOCK) {
-        preferences.edit().putCredential(latestKey(current.transport), tokenOnly(current))
-            .apply { if (current.transport == UNIFIED_PUSH) remove("broken") }
-            .commit()
-        val stale = paired && current.transport == transport && latest(current.transport) != registered()
-        if (stale) markRefreshPending()
-        stale
+    /** Records a new FCM token; true when KyIdentity holds a stale one for any of [pairingIds]. */
+    fun fcmTokenChanged(token: PushCredential, pairingIds: List<String>): Boolean = synchronized(LOCK) {
+        require(token.transport == FCM) { "Not an FCM token" }
+        preferences.edit().putCredential("fcm", token.withKeys(null)).commit()
+        markStale(pairingIds.filter { transport == FCM })
     }
 
-    fun markRefreshPending() = preferences.edit().putBoolean("refresh_pending", true).apply()
+    /** Records [id]'s new UnifiedPush endpoint; true when [paired] and KyIdentity holds a stale one. */
+    fun endpointChanged(id: String, paired: Boolean, endpoint: PushCredential): Boolean = synchronized(LOCK) {
+        require(endpoint.transport == UNIFIED_PUSH) { "Not a UnifiedPush endpoint" }
+        preferences.edit().putCredential("$id/up", endpoint).remove("$id/broken").commit()
+        markStale(listOf(id).filter { paired && transport == UNIFIED_PUSH })
+    }
 
-    /** UnifiedPush stopped: the endpoint is no longer trusted until a new one arrives. */
-    fun markBroken(reason: String) = preferences.edit().putString("broken", reason).apply()
+    private fun markStale(ids: List<String>): Boolean {
+        val stale = ids.filter { latest(it, transport) != registered(it) }
+        stale.forEach(::markRefreshPending)
+        return stale.isNotEmpty()
+    }
+
+    fun markRefreshPending(id: String) = preferences.edit().putBoolean("$id/refresh_pending", true).apply()
+
+    /** UnifiedPush stopped for [id]'s instance: its endpoint is no longer trusted until a new one arrives. */
+    fun markBroken(id: String, reason: String) = preferences.edit().putString("$id/broken", reason).apply()
 
     /**
-     * KyIdentity acknowledged [credential]. Pending clears only if it is still the selected
+     * KyIdentity acknowledged [credential] for [id]. Pending clears only if it is still the selected
      * transport's latest: a rotation or transport switch that landed mid-request stays pending.
      */
-    fun markRegistered(credential: PushCredential): Unit = synchronized(LOCK) {
-        val edit = preferences.edit().putCredential("registered", credential)
+    fun markRegistered(id: String, credential: PushCredential): Unit = synchronized(LOCK) {
+        val edit = preferences.edit().putCredential("$id/registered", credential)
         // An FCM token can come from getToken() at pairing with no onNewToken, so the first one
         // acknowledged seeds it. A UnifiedPush endpoint only ever comes from onNewEndpoint: an
         // acknowledgement must never restore one that forgetUnifiedPush retired.
-        if (credential.transport == FCM && preferences.credential(latestKey(FCM)) == null) {
-            edit.putCredential(latestKey(FCM), tokenOnly(credential))
+        if (credential.transport == FCM && preferences.credential("fcm") == null) {
+            edit.putCredential("fcm", credential.withKeys(null))
         }
         edit.commit()
         // No usable credential for the selected transport (a switch awaiting its endpoint) stays pending too.
-        preferences.edit().putBoolean("refresh_pending", latest(transport) != credential).commit()
+        preferences.edit().putBoolean("$id/refresh_pending", latest(id, transport) != credential).commit()
     }
 
     /**
-     * What KyIdentity should hold for [transport] now. The FCM token is stored alone and joined to
-     * this pairing's keys here, so new keys (a keyless pairing's upgrade) make the registration stale.
+     * What KyIdentity should hold for [id] on [transport] now. The FCM token is stored alone and joined
+     * to the pairing's keys here, so new keys (a keyless pairing's upgrade) make the registration stale.
      */
-    private fun latest(transport: String): PushCredential? =
-        if (transport == UNIFIED_PUSH) unifiedPushCredential() else preferences.credential(latestKey(FCM))?.withKeys(fcmKeys())
+    private fun latest(id: String, transport: String): PushCredential? =
+        if (transport == UNIFIED_PUSH) unifiedPushCredential(id) else preferences.credential("fcm")?.withKeys(fcmKeys(id))
 
-    private fun tokenOnly(credential: PushCredential) = if (credential.transport == FCM) credential.withKeys(null) else credential
-
-    /** The connector deleted this registration's keys: its endpoint must not be sent again. */
-    fun forgetUnifiedPush(): Unit = synchronized(LOCK) {
-        preferences.edit().putCredential(latestKey(UNIFIED_PUSH), null).commit()
+    /** The connector deleted [id]'s registration and keys: its endpoint must not be sent again. */
+    fun forgetUnifiedPush(id: String): Unit = synchronized(LOCK) {
+        preferences.edit().putCredential("$id/up", null).commit()
     }
 
     /** The FCM token was deleted: the next one is fetched fresh and seeded by [markRegistered]. */
     fun forgetFcm(): Unit = synchronized(LOCK) {
-        preferences.edit().putCredential(latestKey(FCM), null).commit()
+        preferences.edit().putCredential("fcm", null).commit()
     }
 
-    fun forgetRegistration() = preferences.edit()
-        .putCredential("registered", null)
-        .remove("refresh_pending")
+    /** Deletes every piece of [id]'s state, its FCM keys included. */
+    fun forget(id: String): Unit = synchronized(LOCK) {
+        preferences.edit().apply { preferences.all.keys.filter { it.startsWith("$id/") }.forEach { remove(it) } }.commit()
+    }
+
+    fun forgetRegistration(id: String) = preferences.edit()
+        .putCredential("$id/registered", null)
+        .remove("$id/refresh_pending")
         .apply()
 
-    private fun latestKey(transport: String) = if (transport == UNIFIED_PUSH) "up" else "fcm"
+    /**
+     * Moves the single-pairing layout of older builds to per-id keys, in one commit. The endpoint
+     * belongs to connector instance `default`; the registration and FCM keys to the one pairing, or
+     * nobody. A pairing whose id is not `default` has no endpoint of its own on UnifiedPush, so it
+     * must reconnect. The endpoint is staged first to the server it was offered to: the pairing's,
+     * or, unpaired, an unknown one (an older build's failed pairing may have sent it), so no pairing
+     * reuses it without retiring it. Staged before the commit, so an interrupted migration stages again.
+     */
+    private fun migrate(pairings: PairingStore) {
+        if (OLD_KEYS.none { key -> preferences.all.keys.any { it == key || it.startsWith(key + "_") } }) return
+        val owner = pairings.account()
+        val id = owner?.id
+        val all = preferences.all
+        if (all.keys.any { it.startsWith("up_") }) pairings.stage(PairedAccount.LEGACY_ID, owner?.serverUrl)
+        val edit = preferences.edit()
+        for ((key, value) in all) {
+            val target = when {
+                key.startsWith("up_") || key == "broken" -> "${PairedAccount.LEGACY_ID}/$key"
+                key.startsWith("registered_") || key == "refresh_pending" || key == "fcm_keys" -> id?.let { "$it/$key" }
+                else -> continue
+            }
+            edit.remove(key)
+            if (target != null) edit.put(target, value)
+        }
+        if (id != null && id != PairedAccount.LEGACY_ID && transport == UNIFIED_PUSH) edit.putBoolean("$id/refresh_pending", true)
+        edit.commit()
+    }
+
+    private fun SharedPreferences.Editor.put(key: String, value: Any?) = when (value) {
+        is Boolean -> putBoolean(key, value)
+        is String -> putString(key, value)
+        else -> this
+    }
 
     private fun SharedPreferences.credential(prefix: String): PushCredential? = runCatching {
         PushCredential(
@@ -125,5 +184,6 @@ class PushStore(context: Context) {
     private companion object {
         // Services and the activity write from different threads; reconcile must see one state.
         val LOCK = Any()
+        val OLD_KEYS = listOf("up", "broken", "registered", "refresh_pending", "fcm_keys")
     }
 }

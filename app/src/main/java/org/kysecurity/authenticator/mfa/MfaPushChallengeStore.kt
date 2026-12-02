@@ -53,6 +53,7 @@ object MfaPushChallengeParser {
             username = firstOrNull(data, "username", "user"),
             purpose = purpose,
             expiresAtEpochMs = expiresAt,
+            pairingId = paired.id,
         )
     }
 
@@ -73,20 +74,22 @@ object MfaPushChallengeParser {
     }
 }
 
+/** One pending request per pairing, under key `challenge/{pairingId}`. */
 class MfaPushChallengeStore(context: Context) {
     private val preferences = context.getSharedPreferences("mfa_push_challenge", Context.MODE_PRIVATE)
 
     // Every read-modify-write holds LOCK, shared by all instances: a push saved while an answer
     // completes must not be cleared by the answer's compare-then-clear.
     fun save(challenge: MfaChallenge) = synchronized(LOCK) {
-        preferences.edit().putString("challenge", encode(challenge)).apply()
+        preferences.edit().putString(key(challenge.pairingId), encode(challenge)).apply()
     }
 
-    fun load(): MfaChallenge? = synchronized(LOCK) {
-        val value = preferences.getString("challenge", null) ?: return null
-        val challenge = runCatching { decode(value) }.getOrNull() ?: return null
-        if (isExpired(challenge)) {
-            clear()
+    /** [pairingId]'s request, unless it expired or was stored for another pairing. */
+    fun load(pairingId: String): MfaChallenge? = synchronized(LOCK) {
+        val value = preferences.getString(key(pairingId), null) ?: return null
+        val challenge = runCatching { decode(value) }.getOrNull()?.takeIf { it.pairingId == pairingId }
+        if (challenge == null || isExpired(challenge)) {
+            clear(pairingId)
             return null
         }
         challenge
@@ -98,13 +101,17 @@ class MfaPushChallengeStore(context: Context) {
     fun secondsRemaining(challenge: MfaChallenge, nowMs: Long = System.currentTimeMillis()): Long =
         maxOf(0, (challenge.expiresAtEpochMs - nowMs + 999) / 1_000)
 
-    fun clear() = synchronized(LOCK) {
+    fun clear(pairingId: String) = synchronized(LOCK) {
+        preferences.edit().remove(key(pairingId)).apply()
+    }
+
+    fun clearAll() = synchronized(LOCK) {
         preferences.edit().clear().apply()
     }
 
-    /** Clears the stored request only if it is [challengeId]: a newer one must survive a late answer. */
-    fun clear(challengeId: String) = synchronized(LOCK) {
-        if (load()?.challengeId == challengeId) clear()
+    /** Clears [pairingId]'s request only if it is [challengeId]: a newer one must survive a late answer. */
+    fun clear(pairingId: String, challengeId: String) = synchronized(LOCK) {
+        if (load(pairingId)?.challengeId == challengeId) clear(pairingId)
     }
 
     /** Calls [onChange] on the main thread whenever the stored request changes. Keep the result: the framework holds it weakly. */
@@ -117,6 +124,7 @@ class MfaPushChallengeStore(context: Context) {
 
     private companion object {
         val LOCK = Any()
+        fun key(pairingId: String) = "challenge/$pairingId"
     }
 
     private fun encode(challenge: MfaChallenge): String = JSONObject()
@@ -127,6 +135,7 @@ class MfaPushChallengeStore(context: Context) {
         .put("username", challenge.username)
         .put("purpose", challenge.purpose)
         .put("expiresAtEpochMs", challenge.expiresAtEpochMs)
+        .put("pairingId", challenge.pairingId)
         .toString()
 
     private fun decode(value: String): MfaChallenge {
@@ -140,6 +149,7 @@ class MfaPushChallengeStore(context: Context) {
             username = json.optString("username").takeIf { it.isNotBlank() },
             purpose = json.getString("purpose"),
             expiresAtEpochMs = json.getLong("expiresAtEpochMs"),
+            pairingId = json.getString("pairingId"),
         )
     }
 }
