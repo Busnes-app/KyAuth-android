@@ -10,6 +10,8 @@
 
 ## 0.6.2 — pending
 
+- Stabilize the two-window lock test by finishing the first window’s stop transition before its simulated unlock. Production locking and the existing lock assertions are unchanged.
+
 - Refresh Android Gradle Plugin to `9.5.3` and Gradle to `9.9.3`, verifying the wrapper archive with its official SHA-256. Replace deprecated Gradle source-directory and configuration APIs without changing flavor or fixture scope. Increase the Android version code to `11`. The dependency update requires no additional migration; the already merged pairing-storage upgrade and downgrade behavior is described above.
 
 ## 0.6.1.1 — pending
