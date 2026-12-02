@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
+import org.kysecurity.authenticator.BuildConfig
 import org.kysecurity.authenticator.pairing.PairedAccount
 
 object MfaPushChallengeParser {
@@ -21,9 +22,9 @@ object MfaPushChallengeParser {
      * [MAX_EXPIRES_AFTER_MS] ahead, are refused rather than defaulted or clamped.
      */
     fun parse(data: Map<String, String>, paired: PairedAccount?, nowMs: Long = System.currentTimeMillis()): MfaChallenge {
-        require(paired != null && paired.serverUrl.isNotBlank() && paired.deviceId.isNotBlank()) { "KyAuth is not paired with a server" }
+        require(paired != null && paired.serverUrl.isNotBlank() && paired.deviceId.isNotBlank()) { "${BuildConfig.BRAND_NAME} is not paired with a server" }
         val userId = paired.userId
-        require(!userId.isNullOrBlank()) { "This pairing has no account; pair KyAuth again" }
+        require(!userId.isNullOrBlank()) { "This pairing has no account; pair ${BuildConfig.BRAND_NAME} again" }
         require(firstOrNull(data, "deviceId") == paired.deviceId) { "Push is for another device" }
         require(firstOrNull(data, "deviceUserId") == userId) { "Push is for another account" }
         val serverUrl = paired.serverUrl.trim()

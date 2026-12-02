@@ -99,7 +99,7 @@ private const val STATE_PAIRING_REQUESTED = "pairing_requested"
 /** In `app_lock` prefs: the user chose "Use KyAuth without KyIdentity". A wipe clears it with the rest. */
 private const val PREF_LOCAL_USE = "local_use"
 private const val ACCOUNT_BUSY = "Pairing or unpairing is already in progress."
-private const val VAULT_UNREADABLE = "The TOTP vault could not be read. KyAuth stays locked and has not changed it."
+private const val VAULT_UNREADABLE = "The TOTP vault could not be read. ${BuildConfig.BRAND_NAME} stays locked and has not changed it."
 
 class MainActivity : AppCompatActivity() {
     private lateinit var store: PairingStore
@@ -401,9 +401,9 @@ class MainActivity : AppCompatActivity() {
     private fun renderEnrollmentView(root: LinearLayout) {
         root.gravity = Gravity.CENTER_HORIZONTAL
 
-        root.addView(brand("KyAuth"))
+        root.addView(brand(BuildConfig.BRAND_NAME))
         root.addView(title("Connect your account"))
-        root.addView(message("Scan the 90-second QR code from KyIdentity. The pairing credential is used once and never stored."))
+        root.addView(message("Scan the 90-second QR code from ${BuildConfig.IDENTITY_NAME}. The pairing credential is used once and never stored."))
 
         // Rendered from shared state: a pairing started in a window rotated away still shows here.
         val pairing = pairingInProgress.get()
@@ -423,14 +423,14 @@ class MainActivity : AppCompatActivity() {
             scanned.onFailure { error.text = getString(R.string.scan_failed) }
                 .mapCatching { QrPairingParser.parse(it) }
                 .onSuccess { showPairingConfirmation(it) }
-                .onFailure { if (scanned.isSuccess) error.text = it.message ?: "Invalid KyIdentity QR code" }
+                .onFailure { if (scanned.isSuccess) error.text = it.message ?: "Invalid ${BuildConfig.IDENTITY_NAME} QR code" }
         }
 
         val btnManual = secondaryButton("Enter code manually").apply {
             setOnClickListener { showManualPairingDialog() }
         }
 
-        val btnLocal = secondaryButton(getString(R.string.use_without_kyidentity)).apply {
+        val btnLocal = secondaryButton(branded(R.string.use_without_kyidentity)).apply {
             setOnClickListener { useWithoutKyIdentity() }
         }
 
@@ -451,7 +451,7 @@ class MainActivity : AppCompatActivity() {
         if (!pairing.pairingToken.isNullOrBlank() && pairing.userId.isNullOrBlank()) return showPairingError(NEEDS_USER_ID)
         val host = runCatching { URI(pairing.serverUrl).host }.getOrNull().orEmpty()
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.pairing_title))
+            .setTitle(branded(R.string.pairing_title))
             .setMessage("QR code read. Pair this device with $host?")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Pair") { _, _ ->
@@ -479,7 +479,7 @@ class MainActivity : AppCompatActivity() {
                             var push: PushCredential? = null
                             val result = runCatching {
                                 val credential = if (transport == PushCredential.UNIFIED_PUSH) unifiedPush else ChannelPush.fcmCredential()
-                                    .getOrElse { throw IllegalStateException(getString(R.string.fcm_unavailable, it.message ?: it.javaClass.simpleName), it) }
+                                    .getOrElse { throw IllegalStateException(branded(R.string.fcm_unavailable, it.message ?: it.javaClass.simpleName), it) }
                                 val hadAccount = runCatching { store.accounts().any { it.id == id } }.getOrDefault(false)
                                 // Fresh per pairing: an old pairing's keys never open the new one's pushes. If this
                                 // throws, the old keys are untouched; once it succeeds, a failure clears this server's pairing.
@@ -523,8 +523,8 @@ class MainActivity : AppCompatActivity() {
                                     lockSensitiveState()
                                     renderContent()
                                     if (shown) AlertDialog.Builder(this)
-                                        .setTitle(getString(R.string.pairing_title))
-                                        .setMessage(getString(R.string.pairing_failed_key_replaced, (it.message ?: "unknown error").trimEnd('.')))
+                                        .setTitle(branded(R.string.pairing_title))
+                                        .setMessage(branded(R.string.pairing_failed_key_replaced, (it.message ?: "unknown error").trimEnd('.')))
                                         .setPositiveButton("OK", null)
                                         .showKyDialog()
                                 }
@@ -551,7 +551,7 @@ class MainActivity : AppCompatActivity() {
         container.addView(userInput)
 
         AlertDialog.Builder(this)
-            .setTitle("Manual KyIdentity Pairing")
+            .setTitle("Manual ${BuildConfig.IDENTITY_NAME} Pairing")
             .setView(container)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Pair") { _, _ ->
@@ -661,10 +661,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(error.apply { gravity = Gravity.CENTER }, fullWidthParams(top = 8))
-        root.addView(secondaryButton("About KyAuth").apply {
+        root.addView(secondaryButton("About ${BuildConfig.BRAND_NAME}").apply {
             setOnClickListener { showAboutDialog(this@MainActivity) }
         }, lockActionParams(top = 8))
-        root.addView(ghostButton(getString(R.string.reset_kyauth)).apply {
+        root.addView(ghostButton(branded(R.string.reset_kyauth)).apply {
             setTextColor(ThemeManager.color(context, R.color.ky_danger))
             setOnClickListener { confirmReset() }
         }, lockActionParams(top = 8))
@@ -673,8 +673,8 @@ class MainActivity : AppCompatActivity() {
     /** The way out of a vault that can no longer open. Five wrong PINs already allow the same wipe. */
     private fun confirmReset() {
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.reset_kyauth))
-            .setMessage(getString(R.string.reset_kyauth_message))
+            .setTitle(branded(R.string.reset_kyauth))
+            .setMessage(branded(R.string.reset_kyauth_message))
             .setNegativeButton("Cancel", null)
             .setPositiveButton(getString(R.string.reset_kyauth_confirm)) { _, _ ->
                 SecurityWipe.wipe(this)
@@ -1111,7 +1111,7 @@ class MainActivity : AppCompatActivity() {
                     }.onSuccess {
                         val saved = changeTotpEntries { entries ->
                             val idx = entries.indexOfFirst { it.id == entry.id }
-                            check(idx >= 0) { "the account was deleted in another KyAuth window" }
+                            check(idx >= 0) { "the account was deleted in another ${BuildConfig.BRAND_NAME} window" }
                             // Onto the record as stored now: another window may have changed it since this form opened.
                             val current = entries[idx]
                             entries[idx] = current.copy(
@@ -1197,7 +1197,7 @@ class MainActivity : AppCompatActivity() {
                 dialog?.dismiss()
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("Delete ${entry.title}?")
-                    .setMessage(getString(R.string.totp_delete_confirm))
+                    .setMessage(branded(R.string.totp_delete_confirm))
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Delete") { _, _ ->
                         changeTotpEntries { entries -> entries.removeAll { it.id == entry.id } }
@@ -1434,12 +1434,12 @@ class MainActivity : AppCompatActivity() {
     private fun refreshPush(account: PairedAccount, credential: PushCredential) {
         val issuedAt = System.currentTimeMillis()
         val message = runCatching { PushRefreshClient.message(account.serverUrl, account.deviceId, issuedAt, credential) }
-            .getOrElse { return toast("This pairing cannot reconnect. Unpair KyAuth, then pair it again.") }
+            .getOrElse { return toast("This pairing cannot reconnect. Unpair ${BuildConfig.BRAND_NAME}, then pair it again.") }
         val signature = runCatching { DeviceSigningKey.initSignature(account.id) }
-            .getOrElse { return toast("Unable to use the device key. Unpair KyAuth, then pair it again.") }
+            .getOrElse { return toast("Unable to use the device key. Unpair ${BuildConfig.BRAND_NAME}, then pair it again.") }
         VaultUnlockPrompt.showForSignature(this, "Reconnect sign-in requests", signature, onAuthenticated = { authenticated ->
             val signed = runCatching { DeviceSigningKey.sign(message, authenticated) }
-                .getOrElse { return@showForSignature toast("Unable to use the device key. Unpair KyAuth, then pair it again.") }
+                .getOrElse { return@showForSignature toast("Unable to use the device key. Unpair ${BuildConfig.BRAND_NAME}, then pair it again.") }
             Thread {
                 val result = PushRefreshClient().refresh(account.serverUrl, account.deviceId, credential, issuedAt, signed)
                 runOnUiThread {
@@ -1497,10 +1497,10 @@ class MainActivity : AppCompatActivity() {
                 challenge.challengeId, challenge.purpose, challenge.expiresAtEpochMs, approve, digits,
             )
         }.getOrElse {
-            Toast.makeText(this, "This pairing cannot answer the request. Unpair KyAuth, then pair it again.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "This pairing cannot answer the request. Unpair ${BuildConfig.BRAND_NAME}, then pair it again.", Toast.LENGTH_LONG).show()
             return
         }
-        val unauthorized = "Unable to authorize this request. Use your fingerprint or re-pair KyAuth."
+        val unauthorized = "Unable to authorize this request. Use your fingerprint or re-pair ${BuildConfig.BRAND_NAME}."
         val sig = runCatching { DeviceSigningKey.initSignature(account.id) }.getOrElse {
             Toast.makeText(this, unauthorized, Toast.LENGTH_LONG).show()
             return
@@ -1557,7 +1557,7 @@ class MainActivity : AppCompatActivity() {
         if (demo) {
             val demoSection = settingsCard()
             demoSection.addView(title(getString(R.string.demo_title)))
-            demoSection.addView(message(getString(R.string.demo_settings_message)))
+            demoSection.addView(message(branded(R.string.demo_settings_message)))
             demoSection.addView(primaryButton(getString(R.string.demo_exit)).apply {
                 setOnClickListener { exitDemo() }
             }, fullWidthParams())
@@ -1569,9 +1569,9 @@ class MainActivity : AppCompatActivity() {
 
         if (account == null) {
             sections.add(settingsCard().apply {
-                addView(title("KyIdentity"))
-                addView(message(getString(R.string.pair_with_kyidentity_message)))
-                addView(primaryButton(getString(R.string.pair_with_kyidentity)).apply {
+                addView(title(BuildConfig.IDENTITY_NAME))
+                addView(message(branded(R.string.pair_with_kyidentity_message)))
+                addView(primaryButton(branded(R.string.pair_with_kyidentity)).apply {
                     setOnClickListener { requestPairing() }
                 }, fullWidthParams())
             })
@@ -1605,7 +1605,7 @@ class MainActivity : AppCompatActivity() {
             }
         }, fullWidthParams(bottom = 8))
         securitySection.addView(pinSwitch)
-        securitySection.addView(message(getString(R.string.enable_pin_explained)))
+        securitySection.addView(message(branded(R.string.enable_pin_explained)))
 
         val btnChangePin = secondaryButton(getString(R.string.change_pin)).apply {
             setOnClickListener { showSetPinDialog() }
@@ -1627,7 +1627,7 @@ class MainActivity : AppCompatActivity() {
 
         val systemAccount = KyIdentityAccount.current(this)
         val signOnState = when {
-            !account.canSignOn -> "Suite app sign-in: off for this device (turn it on at the KyIdentity devices page, then unpair this phone and pair it again)"
+            !account.canSignOn -> "Suite app sign-in: off for this device (turn it on at the ${BuildConfig.IDENTITY_NAME} devices page, then unpair this phone and pair it again)"
             systemAccount != null -> "Suite app sign-in: on. KyPost and other suite apps can use this account."
             else -> "Suite app sign-in: account missing"
         }
@@ -1636,7 +1636,7 @@ class MainActivity : AppCompatActivity() {
             systemAccount != null -> statusMessage(Status.SUCCESS, signOnState)
             else -> statusMessage(Status.WARNING, signOnState)
         })
-        accountSection.addView(message(attestationSummary(account.attestedLevel, account.bootState, account.attestationReason, ::getString)))
+        accountSection.addView(message(attestationSummary(account.attestedLevel, account.bootState, account.attestationReason) { branded(it) }))
         if (account.canSignOn && systemAccount == null) {
             accountSection.addView(secondaryButton("Restore system account").apply {
                 setOnClickListener {
@@ -1652,7 +1652,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("Unpair Device")
-                    .setMessage(getString(R.string.unpair_confirm))
+                    .setMessage(branded(R.string.unpair_confirm))
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Unpair") { _, _ -> unpairIdentity(account) }
                     .showKyDialog()
@@ -1665,8 +1665,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun aboutSection() = settingsCard().apply {
         addView(title("About"))
-        addView(message("KyAuth v${BuildConfig.VERSION_NAME}"))
-        addView(secondaryButton("About KyAuth").apply {
+        addView(message("${BuildConfig.BRAND_NAME} v${BuildConfig.VERSION_NAME}"))
+        addView(secondaryButton("About ${BuildConfig.BRAND_NAME}").apply {
             setOnClickListener { showAboutDialog(this@MainActivity) }
         }, fullWidthParams())
     }
@@ -1971,7 +1971,7 @@ class MainActivity : AppCompatActivity() {
      * the framework reports a successful authentication.
      */
     private fun unlockWithPrompt(
-        reason: String = "Unlock KyAuth",
+        reason: String = "Unlock ${BuildConfig.BRAND_NAME}",
         silent: Boolean = false,
         onError: (String) -> Unit = {},
     ) {
@@ -1986,7 +1986,7 @@ class MainActivity : AppCompatActivity() {
                     unlock = { AppLockManager.unlockWithBiometrics(this, cipher, vaultFile.exists()) },
                     onError = {
                         renderContent()
-                        Toast.makeText(this, "Unlock failed. Use your PIN, or reset KyAuth.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "Unlock failed. Use your PIN, or reset ${BuildConfig.BRAND_NAME}.", Toast.LENGTH_LONG).show()
                     },
                 )
             },
@@ -1995,7 +1995,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun authenticateWithBiometrics(
-        reason: String = "Unlock KyAuth",
+        reason: String = "Unlock ${BuildConfig.BRAND_NAME}",
         silent: Boolean = false,
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {},
@@ -2019,7 +2019,7 @@ class MainActivity : AppCompatActivity() {
             }
         }).authenticate(
             BiometricPrompt.PromptInfo.Builder()
-                .setTitle("KyAuth")
+                .setTitle(BuildConfig.BRAND_NAME)
                 .setSubtitle(reason)
                 .setAllowedAuthenticators(
                     BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
@@ -2087,7 +2087,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun kyAuthWordmark(
-        title: String = "KyAuth",
+        title: String = BuildConfig.BRAND_NAME,
         textSize: Float,
         iconSizeDp: Int,
         centered: Boolean = false,
@@ -2168,7 +2168,7 @@ class MainActivity : AppCompatActivity() {
         addView(item(getString(R.string.tab_lock), R.drawable.ic_nav_padlock, active = false) {
             lockSensitiveState()
             renderContent()
-        }.apply { contentDescription = "Lock KyAuth" })
+        }.apply { contentDescription = "Lock ${BuildConfig.BRAND_NAME}" })
         addView(destination(getString(R.string.tab_settings), R.drawable.ic_nav_settings, Tab.SETTINGS))
     }
 
@@ -2305,7 +2305,7 @@ class MainActivity : AppCompatActivity() {
         val key = DeviceSigningKey.existingPublicKeyBase64(account.id)
         pairingInProgress.set(false)
         if (message == null || signature == null) return finishUnpair(DeviceRevokeClient.Outcome.FAILED, account, key)
-        VaultUnlockPrompt.showForSignature(this, "Unpair from KyIdentity", signature, onAuthenticated = { authenticated ->
+        VaultUnlockPrompt.showForSignature(this, "Unpair from ${BuildConfig.IDENTITY_NAME}", signature, onAuthenticated = { authenticated ->
             if (!pairingInProgress.compareAndSet(false, true)) return@showForSignature toast(ACCOUNT_BUSY)
             val signed = runCatching { DeviceSigningKey.sign(message, authenticated) }.getOrNull()
             if (signed == null) {
@@ -2331,7 +2331,7 @@ class MainActivity : AppCompatActivity() {
             clearPairing()
         }
         when (outcome) {
-            DeviceRevokeClient.Outcome.REVOKED -> toast("Removed from KyIdentity")
+            DeviceRevokeClient.Outcome.REVOKED -> toast("Removed from ${BuildConfig.IDENTITY_NAME}")
             DeviceRevokeClient.Outcome.REQUIRED_FACTOR -> notice("Still paired", R.string.unpair_required_factor)
             DeviceRevokeClient.Outcome.FAILED -> notice("Unpaired on this phone", R.string.unpair_not_revoked)
         }
@@ -2339,7 +2339,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun notice(title: String, message: Int) {
         if (isFinishing || isDestroyed) return
-        AlertDialog.Builder(this).setTitle(title).setMessage(getString(message)).setPositiveButton("OK", null).showKyDialog()
+        AlertDialog.Builder(this).setTitle(title).setMessage(branded(message)).setPositiveButton("OK", null).showKyDialog()
     }
 
     private fun clearPairing() {

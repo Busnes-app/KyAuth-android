@@ -8,6 +8,7 @@ KyAuth pairs an Android device with KyIdentity. It stores TOTP entries in an enc
 
 ## Current product contract
 
+- Display names come from ky-ui’s `app/brand-build.json`: Krotri Auth in the app, Auth under the icon, Krotri Account for the sign-in service. Gradle tracks the generated file as a configuration input; keep Android account and package identifiers unchanged.
 - Pairing accepts a short-lived KyIdentity QR payload or manual server details.
 - Release builds require HTTPS. Debug builds permit loopback HTTP only.
 - App-owned HTTPS uses `pairing/ServerTls.kt`: native context-aware trust validation, then actual RSA >=2048 or EC >=256 bits across the evaluated chain including its selected anchor. Missing chain/hostname and unknown keys fail closed; native hostname and pin checks remain enabled. SDK transports keep their own TLS. See `docs/native-tls-evidence.md` for qualified runtime scope and CT limits. KyAuth does not pin KyIdentity's certificate (decided 2026-11-16, after a request-by-request audit): approvals, push refreshes and revokes are device-signed and bound, so they stay safe without one. What an attacker holding a phone-trusted certificate for the KyIdentity host still gains is listed in `docs/ASSURANCE-CASE.md` (Trust boundaries, item 1) and under Outstanding security work. A new request that changes server state must carry a device-key signature over a domain-separated message binding origin and device; a reply field must never grant anything on its own.
