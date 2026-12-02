@@ -89,9 +89,14 @@ class SharedLockTest {
             val deadline = android.os.SystemClock.elapsedRealtime() + 10_000
             var second: MainActivity? = null
             while (second == null) {
-                check(android.os.SystemClock.elapsedRealtime() < deadline) { "The second window never started" }
+                check(android.os.SystemClock.elapsedRealtime() < deadline) { "The first window never stopped or the second never resumed" }
                 instrumentation.waitForIdleSync()
-                instrumentation.runOnMainSync { second = windows.firstOrNull { it !== a && it.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) } }
+                instrumentation.runOnMainSync {
+                    // A's delayed onStop locks every window; let it finish before faking unlock.
+                    if (a.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED) {
+                        second = windows.firstOrNull { it !== a && it.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) }
+                    }
+                }
                 if (second == null) android.os.SystemClock.sleep(50)
             }
             val b = checkNotNull(second)

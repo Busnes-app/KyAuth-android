@@ -48,8 +48,8 @@ android {
         applicationId = "org.kysecurity.authenticator"
         minSdk = 31
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.6.1.1"
+        versionCode = 11
+        versionName = "0.6.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "ALLOW_SCREENSHOTS", "false")
         // Strings take the app as %1$s and the identity server as %2$s (Context.branded).
@@ -104,13 +104,13 @@ android {
         providers.gradleProperty("tlsFixtureDir").orNull?.let { fixturePath ->
             val fixture = file(fixturePath)
             getByName("debug").manifest.srcFile(fixture.resolve("AndroidManifest.xml"))
-            getByName("debug").res.srcDir(fixture.resolve("res"))
+            getByName("debug").res.directories.add(fixture.resolve("res").path)
         }
-        // Both: java.srcDir alone does not reach kotlinc for a flavor source set.
+        // Both: the Java source directories alone do not reach kotlinc for a flavor source set.
         listOf("play", "github").forEach { flavor ->
-            getByName(flavor).java.srcDir("src/gms/java")
-            getByName(flavor).kotlin.srcDir("src/gms/java")
-            getByName(flavor).res.srcDir("src/gms/res")
+            getByName(flavor).java.directories.add("src/gms/java")
+            getByName(flavor).kotlin.directories.add("src/gms/java")
+            getByName(flavor).res.directories.add("src/gms/res")
             getByName(flavor).manifest.srcFile("src/gms/AndroidManifest.xml")
         }
     }
@@ -142,7 +142,7 @@ android {
 }
 
 // Google dependencies, named once and extended into play and github only.
-val gmsImplementation by configurations.creating
+val gmsImplementation = configurations.create("gmsImplementation")
 configurations.named("playImplementation") { extendsFrom(gmsImplementation) }
 configurations.named("githubImplementation") { extendsFrom(gmsImplementation) }
 
