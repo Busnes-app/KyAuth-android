@@ -4,7 +4,7 @@
 
 ## 0.6.2 — pending
 
-- Refresh Android Gradle Plugin to `9.5.3` and Gradle to `9.9.3`, verifying the wrapper archive with its official SHA-256. Increase the Android version code to `11`. No account, key, stored-data or configuration migration is required.
+- Refresh Android Gradle Plugin to `9.5.3` and Gradle to `9.9.3`, verifying the wrapper archive with its official SHA-256. Replace deprecated Gradle source-directory and configuration APIs without changing flavor or fixture scope. Increase the Android version code to `11`. No account, key, stored-data or configuration migration is required.
 
 ## 0.6.1.1 — pending
 
