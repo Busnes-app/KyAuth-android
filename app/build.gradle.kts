@@ -32,7 +32,9 @@ val signingMaterial: Map<String, String>? = run {
 // Display names from ky-ui's generated brand-build.json. Refresh with
 // `node <ky-ui>/scripts/brand.mjs [brand.json] > app/brand-build.json` (Node 26).
 @Suppress("UNCHECKED_CAST")
-val brandProducts = (groovy.json.JsonSlurper().parse(file("brand-build.json")) as Map<String, Any>)["products"] as Map<String, Map<String, Map<String, String>>>
+val brandProducts = (groovy.json.JsonSlurper().parseText(
+    providers.fileContents(layout.projectDirectory.file("brand-build.json")).asText.get(),
+) as Map<String, Any>)["products"] as Map<String, Map<String, Map<String, String>>>
 fun brandName(product: String, key: String = "name"): String = brandProducts.getValue(product).getValue("native").getValue(key).also {
     // Used verbatim in XML resources and Kotlin source, so refuse anything needing escaping.
     require(Regex("""[\p{L}\p{N} .\-]+""").matches(it)) { "brand-build.json $product.$key needs escaping: $it" }

@@ -6,7 +6,7 @@ Add accounts by scanning their setup QR codes or entering setup details. Unlock 
 
 ## Sign-in approvals
 
-Approve or deny a Zentri.me Account request and match the browser's two-digit number. Push MFA uses the device key without opening the TOTP vault. Reject a request you did not initiate.
+Approve or deny a Krotri Account request and match the browser's two-digit number. Push MFA uses the device key without opening the TOTP vault. Reject a request you did not initiate.
 
 ## Delivery and suite sign-on
 

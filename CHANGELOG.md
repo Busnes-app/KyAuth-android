@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- The app is now Zentri.me Auth: **Auth** under the icon, **Zentri.me Auth** in the app, its
+- The app is now Krotri Auth: **Auth** under the icon, **Krotri Auth** in the app, its
   prompts and notifications, the store listing and the manual; the sign-in server is named
-  **Zentri.me Account**, also in Settings, Accounts. The names come from ky-ui's
+  **Krotri Account**, also in Settings, Accounts. The names come from ky-ui's
   `brand-build.json` (`app/brand-build.json`). The application ID, account type, Keystore
   aliases, notification channel IDs and stored data are unchanged, so nothing needs re-pairing.
 
