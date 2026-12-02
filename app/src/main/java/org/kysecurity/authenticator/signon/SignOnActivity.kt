@@ -103,7 +103,7 @@ class SignOnActivity : AppCompatActivity() {
     }
 
     private fun approve(request: SignOnRequest.Proceed) {
-        val signature = runCatching { DeviceSigningKey.initSignature() }.getOrElse {
+        val signature = runCatching { DeviceSigningKey.initSignature(request.paired.id) }.getOrElse {
             fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "The device key is unavailable. Re-pair KyAuth.")
             return
         }

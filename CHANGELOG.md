@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+- Groundwork for pairing with more than one KyIdentity server. Pairings are stored as a list;
+  the existing pairing migrates automatically on first start and keeps its device key, so no
+  re-pair is needed. Each new pairing gets its own device signing key and a device identifier
+  unique to its server. KyAuth still pairs with one server at a time. Downgrading after this
+  release shows KyAuth as unpaired; pair again.
+
 ## 0.6.2 — pending
 
-- Refresh Android Gradle Plugin to `9.5.3` and Gradle to `9.9.3`, verifying the wrapper archive with its official SHA-256. Replace deprecated Gradle source-directory and configuration APIs without changing flavor or fixture scope. Increase the Android version code to `11`. No account, key, stored-data or configuration migration is required.
+- Refresh Android Gradle Plugin to `9.5.3` and Gradle to `9.9.3`, verifying the wrapper archive with its official SHA-256. Replace deprecated Gradle source-directory and configuration APIs without changing flavor or fixture scope. Increase the Android version code to `11`. The dependency update requires no additional migration; the already merged pairing-storage upgrade and downgrade behavior is described above.
 
 ## 0.6.1.1 — pending
 

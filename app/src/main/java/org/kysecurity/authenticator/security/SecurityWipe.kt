@@ -3,7 +3,6 @@ package org.kysecurity.authenticator.security
 import android.app.NotificationManager
 import android.content.Context
 import org.kysecurity.authenticator.pairing.ChannelPush
-import org.kysecurity.authenticator.pairing.DeviceSigningKey
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.pairing.UnifiedPushRegistrar
 import java.security.KeyStore
@@ -39,8 +38,7 @@ object SecurityWipe {
             }
         }
 
-        // 5. Delete Keystore signing key and peppers
-        runCatching { DeviceSigningKey.deleteKey() }
+        // 5. Delete Keystore signing keys (every pairing's, by prefix) and peppers
         runCatching {
             val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             keyStore.deleteEntry(ANDROIDX_MASTER_KEY)
@@ -82,7 +80,7 @@ object SecurityWipe {
     /**
      * KyAuth's own AndroidKeyStore entries, matched without pinning a separator: the aliases in use
      * are a mix of `kyauth_`, `kysignon-`, and `kyidentity-`, and requiring one spelling silently left
-     * [DeviceSigningKey]'s key behind. androidx's master key is deleted by name in step 5;
+     * `DeviceSigningKey`'s keys behind. androidx's master key is deleted by name in step 5;
      * older builds used it for encrypted prefs.
      */
     internal fun isAppAlias(alias: String): Boolean =
