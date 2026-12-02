@@ -73,8 +73,13 @@ KyAuth pairs an Android device with KyIdentity. It stores TOTP entries in an enc
   Settings. It uses elapsed realtime, includes dialog activity, and checks expiry before accepting
   new input. Background locking remains immediate. Lock generations reject stale asynchronous
   unlock/reveal results; only the UI thread installs loaded entry lists.
-- KyAuth is the Android account authenticator for `org.kysecurity.identity` (`signon/`). The account
-  exists iff the paired device has KyIdentity's `canSignOn` and a user id; its user data is `server_url`, `user_id`,
+- KyAuth is the Android account authenticator for `org.kysecurity.identity` (`signon/`). There is one
+  account per pairing that has KyIdentity's `canSignOn` and a user id, named `user@host[:port]`
+  (`KyIdentityAccount.name`: the username, else the user id, at the pairing's origin without its
+  scheme). One pairing per server makes names unique, so `getAuthToken` finds the pairing by the
+  account's name, never by its user data; an account no pairing names is refused and removed. The
+  single-server account, named by the username alone, is replaced at the next sync. Consumers pick
+  among accounts with the system chooser and check `server_url` against their relay's issuer. Its user data is `server_url`, `user_id`,
   `device_id`, never a secret. `customTokens` is on: AccountManager still adds the caller UID
   to every `getAuthToken`, but skips its own grant check and token store, so the `TrustedConsumers` pin is the sole gate. No `KEY_CUSTOM_TOKEN_EXPIRY` is returned: the system caches nothing and every `getAuthToken`
   costs one biometric (the ID token's `jti` is single-use at the consumer).
@@ -101,7 +106,7 @@ KyAuth pairs an Android device with KyIdentity. It stores TOTP entries in an enc
 - `SignOnActivity` is exported because AccountManager starts it from the requesting app's process.
   `getAuthToken` verifies the caller, then puts only the authenticator response and a single-use 120 s
   `PendingSignOn` nonce in the intent; no caller-describing extras exist. The activity takes the nonce
-  once and, without one, answers the response with `ERROR_CODE_CANCELED` ("Sign-in request expired") and finishes with no UI, re-reads the pairing, shows "<app> at <relay host[:port]> wants to sign in as <user> at <KyIdentity host>.", takes one
+  once and, without one, answers the response with `ERROR_CODE_CANCELED` ("Sign-in request expired") and finishes with no UI, re-reads the pairing the request was decided for (by pairing id), shows "<app> at <relay host[:port]> wants to sign in as <user> at <KyIdentity host>.", takes one
   biometric through `VaultUnlockPrompt.showForSignature` on `DeviceSigningKey` (no vault key, so it
   works while locked), signs an RFC 7523 assertion (`DeviceAssertion`, `aud` is the trimmed
   `server_url` + `/oauth/token`; 8 claims including `origin`, 9 with `cnf`), redeems it (`TokenClient`) and returns the ID token once.

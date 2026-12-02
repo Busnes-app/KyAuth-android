@@ -84,12 +84,14 @@ class KyIdentityAuthenticator(private val context: Context) : AbstractAccountAut
     ): Bundle {
         val uid = options?.getInt(AccountManager.KEY_CALLER_UID, -1) ?: -1
         val caller = if (uid > 0) TrustedConsumers.isTrusted(context, uid) else null
-        val read = runCatching { PairingStore(context).account() }
+        val read = runCatching { PairingStore(context).accounts() }
         if (read.isFailure) return error(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "KyAuth could not read its pairing; try again")
-        val paired = read.getOrNull()
+        val pairings = read.getOrThrow()
+        // The account names its pairing; one with no pairing behind it is refused and removed below.
+        val paired = KyIdentityAccount.pairing(pairings, account?.name)
         return when (val decision = decideSignOn(caller, authTokenType, options?.getString(ORIGIN_OPTION), options?.getString(CNF_OPTION), paired)) {
             is SignOnRequest.Refuse -> {
-                if (cleanupAfterRefusal(true, decision)) runCatching { KyIdentityAccount.sync(context, paired) }
+                if (cleanupAfterRefusal(true, decision)) runCatching { KyIdentityAccount.sync(context, pairings) }
                 error(decision.code, decision.message)
             }
             is SignOnRequest.Proceed -> {

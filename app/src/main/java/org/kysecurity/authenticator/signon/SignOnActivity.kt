@@ -16,6 +16,7 @@ import org.kysecurity.authenticator.BuildConfig
 import org.kysecurity.authenticator.R
 import org.kysecurity.authenticator.ThemeManager
 import org.kysecurity.authenticator.pairing.DeviceSigningKey
+import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.parcelable
 import org.kysecurity.authenticator.security.VaultUnlockPrompt
@@ -49,7 +50,8 @@ class SignOnActivity : AppCompatActivity() {
         }
         response = handoff.response
         val request = handoff.request
-        val read = runCatching { PairingStore(this).account() }
+        // The pairing this request was decided for, as stored now (a re-pair keeps its id).
+        val read = runCatching { PairingStore(this).accounts().firstOrNull { it.id == request.paired.id } }
         if (read.isFailure) {
             fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "KyAuth could not read its pairing; try again")
             return
@@ -139,7 +141,7 @@ class SignOnActivity : AppCompatActivity() {
             val result = TokenClient().redeem(paired.serverUrl, request.clientId, assertion)
             runOnUiThread {
                 when (result) {
-                    is TokenResult.Success -> deliver(result)
+                    is TokenResult.Success -> deliver(result, paired)
                     is TokenResult.Failure -> {
                         fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, result.userMessage)
                     }
@@ -148,11 +150,11 @@ class SignOnActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun deliver(result: TokenResult.Success) {
+    private fun deliver(result: TokenResult.Success, paired: PairedAccount) {
         if (delivered) return
         // No expiry on purpose: with customTokens the system would cache this token per caller, and its jti is single-use.
         val bundle = Bundle().apply {
-            putString(AccountManager.KEY_ACCOUNT_NAME, KyIdentityAccount.current(this@SignOnActivity)?.name)
+            putString(AccountManager.KEY_ACCOUNT_NAME, KyIdentityAccount.name(paired))
             putString(AccountManager.KEY_ACCOUNT_TYPE, KyIdentityAccount.TYPE)
             putString(AccountManager.KEY_AUTHTOKEN, result.idToken)
         }

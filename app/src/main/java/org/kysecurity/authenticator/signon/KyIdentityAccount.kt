@@ -4,47 +4,59 @@ import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
 import android.os.Bundle
+import org.kysecurity.authenticator.mfa.MfaMessage
 import org.kysecurity.authenticator.pairing.PairedAccount
 
-/** The system account KyAuth publishes for a paired device that may sign in to suite apps. */
+/** The system accounts KyAuth publishes: one per pairing that may sign in to suite apps. */
 object KyIdentityAccount {
     const val TYPE = "org.kysecurity.identity"
     const val KEY_SERVER_URL = "server_url"
     const val KEY_USER_ID = "user_id"
     const val KEY_DEVICE_ID = "device_id"
 
-    fun current(context: Context): Account? =
-        AccountManager.get(context).getAccountsByType(TYPE).firstOrNull()
-
-    /** Makes the system account match the pairing: present iff the device can sign on. */
-    fun sync(context: Context, account: PairedAccount?): Boolean {
-        val am = AccountManager.get(context)
-        val existing = am.getAccountsByType(TYPE)
-        val userId = account?.userId
-        if (account == null || !account.canSignOn || userId.isNullOrBlank()) {
-            existing.forEach { am.removeAccountExplicitly(it) }
-            return true
-        }
-        val name = account.username?.takeIf { it.isNotBlank() } ?: userId
-        val wanted = Account(name, TYPE)
-        existing.filter { it != wanted }.forEach { am.removeAccountExplicitly(it) }
-        val visibility = TrustedConsumers.PINS.keys.associateWith { AccountManager.VISIBILITY_VISIBLE }
-        if (existing.none { it == wanted }) {
-            val data = Bundle().apply {
-                putString(KEY_SERVER_URL, account.serverUrl)
-                putString(KEY_USER_ID, userId)
-                putString(KEY_DEVICE_ID, account.deviceId)
-            }
-            return runCatching { am.addAccountExplicitly(wanted, null, data, visibility) }.getOrDefault(false)
-        }
-        run {
-            am.setUserData(wanted, KEY_SERVER_URL, account.serverUrl)
-            am.setUserData(wanted, KEY_USER_ID, userId)
-            am.setUserData(wanted, KEY_DEVICE_ID, account.deviceId)
-            visibility.forEach { (pkg, v) -> am.setAccountVisibility(wanted, pkg, v) }
-        }
-        return true
+    /**
+     * `user@host[:port]`, or null for a pairing with no account. One pairing per server makes names
+     * unique, so a name alone identifies its pairing: user data is never needed to find it.
+     */
+    fun name(paired: PairedAccount): String? {
+        val userId = paired.userId?.takeIf { it.isNotBlank() } ?: return null
+        val who = paired.username?.takeIf { it.isNotBlank() } ?: userId
+        return "$who@${MfaMessage.origin(paired.serverUrl).substringAfter("://")}"
     }
 
-    fun remove(context: Context) { sync(context, null) }
+    /** The pairing the account named [accountName] stands for, or null when none does. */
+    fun pairing(pairings: List<PairedAccount>, accountName: String?): PairedAccount? =
+        accountName?.let { pairings.firstOrNull { p -> runCatching { name(p) }.getOrNull() == it } }
+
+    /** [paired]'s system account, if it exists. */
+    fun of(context: Context, paired: PairedAccount): Account? {
+        val name = runCatching { name(paired) }.getOrNull() ?: return null
+        return AccountManager.get(context).getAccountsByType(TYPE).firstOrNull { it.name == name }
+    }
+
+    /** Makes the system accounts match [pairings]: one for each that can sign on. False if the system refused one. */
+    fun sync(context: Context, pairings: List<PairedAccount>): Boolean {
+        val am = AccountManager.get(context)
+        val wanted = pairings.filter { it.canSignOn }.mapNotNull { p -> runCatching { name(p) }.getOrNull()?.let { Account(it, TYPE) to p } }.toMap()
+        val existing = am.getAccountsByType(TYPE)
+        existing.filter { it !in wanted }.forEach { am.removeAccountExplicitly(it) }
+        val visibility = TrustedConsumers.PINS.keys.associateWith { AccountManager.VISIBILITY_VISIBLE }
+        return wanted.map { (account, paired) ->
+            if (account !in existing) {
+                val data = Bundle().apply {
+                    putString(KEY_SERVER_URL, paired.serverUrl)
+                    putString(KEY_USER_ID, paired.userId)
+                    putString(KEY_DEVICE_ID, paired.deviceId)
+                }
+                return@map runCatching { am.addAccountExplicitly(account, null, data, visibility) }.getOrDefault(false)
+            }
+            am.setUserData(account, KEY_SERVER_URL, paired.serverUrl)
+            am.setUserData(account, KEY_USER_ID, paired.userId)
+            am.setUserData(account, KEY_DEVICE_ID, paired.deviceId)
+            visibility.forEach { (pkg, v) -> am.setAccountVisibility(account, pkg, v) }
+            true
+        }.all { it }
+    }
+
+    fun remove(context: Context) { sync(context, emptyList()) }
 }
