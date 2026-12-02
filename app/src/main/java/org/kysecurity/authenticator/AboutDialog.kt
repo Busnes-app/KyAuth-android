@@ -32,7 +32,7 @@ fun showAboutDialog(activity: Activity) {
     }
     val header = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
     header.addView(TextView(activity).apply {
-        text = activity.getString(R.string.about_title)
+        text = BuildConfig.BRAND_NAME
         textSize = 22f
         typeface = context.spaceGrotesk(bold = true)
         setTextColor(textColor)

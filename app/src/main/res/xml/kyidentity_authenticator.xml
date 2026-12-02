@@ -3,5 +3,5 @@
     android:accountType="org.kysecurity.identity"
     android:icon="@mipmap/ic_launcher"
     android:smallIcon="@mipmap/ic_launcher"
-    android:label="@string/signon_account_label"
+    android:label="@string/identity_name"
     android:customTokens="true" />

@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import java.util.Base64
 import javax.crypto.Cipher
 import org.json.JSONObject
+import org.kysecurity.authenticator.BuildConfig
 
 /** The VaultKek-wrapped plaintext: `{"totp": base64}`. Unknown fields from older builds are ignored. */
 internal fun serializeWrappedKeys(totpKey: ByteArray): ByteArray =
@@ -109,7 +110,7 @@ object AppLockManager {
         require(validation is PinPolicy.ValidationResult.Valid) {
             (validation as PinPolicy.ValidationResult.Error).message
         }
-        check(isUnlocked) { "Unlock KyAuth before setting a PIN" }
+        check(isUnlocked) { "Unlock ${BuildConfig.BRAND_NAME} before setting a PIN" }
 
         KeystoreCredentialPepper.ensureExists()
         KeystorePinPepper.ensureExists()

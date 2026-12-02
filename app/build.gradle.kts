@@ -29,6 +29,17 @@ val signingMaterial: Map<String, String>? = run {
     }
 }
 
+// Display names from ky-ui's generated brand-build.json. Refresh with
+// `node <ky-ui>/scripts/brand.mjs [brand.json] > app/brand-build.json` (Node 26).
+@Suppress("UNCHECKED_CAST")
+val brandProducts = (groovy.json.JsonSlurper().parseText(
+    providers.fileContents(layout.projectDirectory.file("brand-build.json")).asText.get(),
+) as Map<String, Any>)["products"] as Map<String, Map<String, Map<String, String>>>
+fun brandName(product: String, key: String = "name"): String = brandProducts.getValue(product).getValue("native").getValue(key).also {
+    // Used verbatim in XML resources and Kotlin source, so refuse anything needing escaping.
+    require(Regex("""[\p{L}\p{N} .\-]+""").matches(it)) { "brand-build.json $product.$key needs escaping: $it" }
+}
+
 android {
     namespace = "org.kysecurity.authenticator"
     compileSdk = 37
@@ -41,6 +52,12 @@ android {
         versionName = "0.6.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "ALLOW_SCREENSHOTS", "false")
+        // Strings take the app as %1$s and the identity server as %2$s (Context.branded).
+        buildConfigField("String", "BRAND_NAME", "\"${brandName("kyauth")}\"")
+        buildConfigField("String", "IDENTITY_NAME", "\"${brandName("kyidentity")}\"")
+        // Under the phone icon: the short label (owner, 2026-12-01). The Accounts list shows the identity name.
+        resValue("string", "app_name", brandName("kyauth", "launcherLabel"))
+        resValue("string", "identity_name", brandName("kyidentity"))
     }
 
     signingConfigs {
@@ -54,7 +71,10 @@ android {
         }
     }
 
-    buildFeatures { buildConfig = true }
+    buildFeatures {
+        buildConfig = true
+        resValues = true // app_name and identity_name, above
+    }
 
     // F-Droid rejects the Google-encrypted dependency block in an APK; Play reads it from the bundle.
     dependenciesInfo { includeInApk = false }

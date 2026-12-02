@@ -3,13 +3,18 @@
 
 Usage: tools/feature_graphic.py [screenshot] [out]
 """
+import json
+import os
 import sys
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 SHOT = sys.argv[1] if len(sys.argv) > 1 else "fastlane/metadata/android/en-US/images/phoneScreenshots/01-codes.png"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "fastlane/metadata/android/en-US/images/featureGraphic.png"
-FONT = "/usr/share/fonts/noto/NotoSans-{}.ttf"
+FONT = os.environ.get("NOTO_SANS", "/usr/share/fonts/noto/NotoSans-{}.ttf")
+# The store title, from ky-ui's generated brand-build.json.
+with open("app/brand-build.json", encoding="utf-8") as brand:
+    TITLE = json.load(brand)["products"]["kyauth"]["store"]["title"]
 
 W, H = 1024, 500
 ACCENT, DEEP, CREAM = (191, 63, 24), (122, 36, 12), (248, 246, 240)
@@ -44,10 +49,12 @@ def main():
     image.paste(panel, (x, y), mask)
 
     draw = ImageDraw.Draw(image)
-    title = ImageFont.truetype(FONT.format("Bold"), 76)
     body = ImageFont.truetype(FONT.format("Medium"), 28)
     left = 96
-    draw.text((left, 150), "KyAuth", font=title, fill=CREAM)
+    # Largest size up to 76 px that leaves 40 px before the panel.
+    size = next(s for s in range(76, 20, -2) if left + draw.textlength(TITLE, font=ImageFont.truetype(FONT.format("Bold"), s)) <= x - 40)
+    title = ImageFont.truetype(FONT.format("Bold"), size)
+    draw.text((left, 150), TITLE, font=title, fill=CREAM)
     slogan = "Codes and sign-in approvals,\nsecured on your phone."
     draw.multiline_text((left, 262), slogan, font=body, fill=(251, 232, 224), spacing=12)
     assert x - draw.multiline_textbbox((left, 262), slogan, font=body, spacing=12)[2] >= 40, "text crowds the panel"

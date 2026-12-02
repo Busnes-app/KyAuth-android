@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The app is now Krotri Auth: **Auth** under the icon, **Krotri Auth** in the app, its
+  prompts and notifications, the store listing and the manual; the sign-in server is named
+  **Krotri Account**, also in Settings, Accounts. The names come from ky-ui's
+  `brand-build.json` (`app/brand-build.json`). The application ID, account type, Keystore
+  aliases, notification channel IDs and stored data are unchanged, so nothing needs re-pairing.
+
 - Groundwork for pairing with more than one KyIdentity server. Pairings are stored as a list;
   the existing pairing migrates automatically on first start and keeps its device key, so no
   re-pair is needed. Each new pairing gets its own device signing key and a device identifier

@@ -80,7 +80,7 @@ class UnpairedVaultTest {
             scenario.onActivity { activity ->
                 val root = activity.window.decorView
                 assertTrue(texts(root).contains("Connect your account"))
-                button(root, activity.getString(R.string.use_without_kyidentity)).performClick()
+                button(root, activity.branded(R.string.use_without_kyidentity)).performClick()
                 val shown = texts(activity.window.decorView)
                 assertTrue(shown.contains("No codes yet"))
                 assertFalse(shown.contains("Connect your account"))
@@ -96,20 +96,20 @@ class UnpairedVaultTest {
                 assertTrue(texts(activity.window.decorView).contains(entry.title))
                 showSettings(activity)
                 val settings = texts(activity.window.decorView)
-                assertTrue(settings.contains(activity.getString(R.string.pair_with_kyidentity)))
+                assertTrue(settings.contains(activity.branded(R.string.pair_with_kyidentity)))
                 assertFalse(settings.contains(activity.getString(R.string.unpair_account)))
                 assertFalse(settings.contains("Sign-in request delivery"))
                 assertTrue(settings.contains(activity.getString(R.string.enable_pin)))
 
-                button(activity.window.decorView, activity.getString(R.string.pair_with_kyidentity)).performClick()
+                button(activity.window.decorView, activity.branded(R.string.pair_with_kyidentity)).performClick()
                 assertTrue(texts(activity.window.decorView).contains("Connect your account"))
-                button(activity.window.decorView, activity.getString(R.string.use_without_kyidentity)).performClick()
-                assertTrue(texts(activity.window.decorView).contains(activity.getString(R.string.pair_with_kyidentity)))
+                button(activity.window.decorView, activity.branded(R.string.use_without_kyidentity)).performClick()
+                assertTrue(texts(activity.window.decorView).contains(activity.branded(R.string.pair_with_kyidentity)))
 
                 // Back leaves the pairing screen for the vault, as the button does.
-                button(activity.window.decorView, activity.getString(R.string.pair_with_kyidentity)).performClick()
+                button(activity.window.decorView, activity.branded(R.string.pair_with_kyidentity)).performClick()
                 activity.onBackPressedDispatcher.onBackPressed()
-                assertTrue(texts(activity.window.decorView).contains(activity.getString(R.string.pair_with_kyidentity)))
+                assertTrue(texts(activity.window.decorView).contains(activity.branded(R.string.pair_with_kyidentity)))
             }
         }
     }

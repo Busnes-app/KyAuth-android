@@ -3,6 +3,7 @@ package org.kysecurity.authenticator.signon
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.kysecurity.authenticator.BuildConfig
 import org.kysecurity.authenticator.pairing.PairingEndpoint
 
 class TokenClientTest {
@@ -30,7 +31,7 @@ class TokenClientTest {
     @Test
     fun parse_signOnDisabled() {
         val r = client.parse(400, """{"error":"invalid_grant","error_description":"device_signon_disabled"}""") as TokenResult.Failure
-        assertTrue(r.userMessage.contains("KyIdentity devices page"))
+        assertTrue(r.userMessage.contains("${BuildConfig.IDENTITY_NAME} devices page"))
     }
 
     @Test
@@ -42,7 +43,7 @@ class TokenClientTest {
     @Test
     fun parse_unknownDescriptionIsGeneric() {
         val r = client.parse(400, """{"error":"invalid_grant","error_description":"something_new"}""") as TokenResult.Failure
-        assertEquals("KyIdentity refused the sign-in (400).", r.userMessage)
+        assertEquals("${BuildConfig.IDENTITY_NAME} refused the sign-in (400).", r.userMessage)
     }
 
     @Test
