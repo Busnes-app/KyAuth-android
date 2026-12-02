@@ -73,18 +73,38 @@ class PairingStore(context: Context) {
         }
     }
 
+    /**
+     * True when [id]'s push credentials were last offered to a server other than [serverUrl]: a
+     * failed or interrupted attempt, or a removed pairing. Reusing them would let the two servers
+     * link the phone, so the caller retires them before [stage].
+     */
+    fun stagedElsewhere(id: String, serverUrl: String): Boolean = synchronized(LOCK) {
+        staged().optString(id).let { it.isNotEmpty() && it != MfaMessage.origin(serverUrl) }
+    }
+
+    /** Records that [id]'s push credentials are about to be offered to [serverUrl]. */
+    fun stage(id: String, serverUrl: String): Unit = synchronized(LOCK) {
+        preferences.edit().putString(STAGED, staged().put(id, MfaMessage.origin(serverUrl)).toString()).commit()
+    }
+
+    private fun staged() = JSONObject(preferences.getString(STAGED, null) ?: "{}")
+
     /** Saves [account], replacing any pairing with its id or server. */
     fun save(account: PairedAccount): Unit = synchronized(LOCK) {
         write(replacing(accounts(), account))
         if (preferences.getString(NEXT_ID, null) == account.id) preferences.edit().remove(NEXT_ID).commit()
     }
 
+    /** Removes [id]. Its push credentials stay staged to its server, so another server never reuses them. */
     fun remove(id: String): Unit = synchronized(LOCK) {
-        write(accounts().filter { it.id != id })
+        val (removed, kept) = accounts().partition { it.id == id }
+        removed.forEach { stage(it.id, it.serverUrl) }
+        write(kept)
     }
 
+    /** Removes every pairing. Callers have unregistered every push instance first (`SecurityWipe.clearPush`). */
     fun clear(): Unit = synchronized(LOCK) {
-        preferences.edit().remove(PAIRINGS).apply { LEGACY_KEYS.forEach { remove(it) } }
+        preferences.edit().remove(PAIRINGS).remove(STAGED).apply { LEGACY_KEYS.forEach { remove(it) } }
             .commit() // synchronous: SecurityWipe deletes the file next, and a queued write would recreate it
     }
 
@@ -120,6 +140,7 @@ class PairingStore(context: Context) {
         private const val PAIRINGS = "pairings"
         private const val IDENTIFIERS = "installation_ids"
         private const val NEXT_ID = "next_id"
+        private const val STAGED = "staged_origins"
         private val LEGACY_KEYS = listOf(
             "server_url", "device_id", "device_name", "username", "user_id", "can_sign_on",
             "attested_level", "boot_state", "attestation_reason", "installation_id",

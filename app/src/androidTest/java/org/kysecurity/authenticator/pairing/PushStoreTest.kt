@@ -14,6 +14,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.authenticator.BuildConfig
+import org.kysecurity.authenticator.security.SecurityWipe
 
 // Shared state invariants run on every available transport; FCM-only workflows are explicit.
 @RunWith(AndroidJUnit4::class)
@@ -178,6 +179,36 @@ class PushStoreTest {
         assertTrue(store.refreshPending(id))
         assertTrue(store.refreshPending(other))
         assertNotEquals(store.fcmKeys(id)?.p256dh, store.fcmKeys(other)?.p256dh)
+    }
+
+    @Test fun failedPairingsEndpointIsNotOfferedToAnotherServer() {
+        val first = PushCredential(PushCredential.UNIFIED_PUSH, "https://push.example.net/first", "p256dh-1", "auth-1")
+        val x = PairingStore(context).idFor("https://x.example")
+        PushStore(context).endpointChanged(x, paired = false, first) // staged before the QR scan
+        SecurityWipe.stagePairing(context, x, "https://x.example") // the attempt that reaches X, then fails
+        assertEquals(first, PushStore(context).unifiedPushCredential(x)) // a retry with X keeps it
+        SecurityWipe.stagePairing(context, PairingStore(context).idFor("https://x.example:443/"), "https://x.example")
+        assertEquals(first, PushStore(context).unifiedPushCredential(x))
+
+        val y = PairingStore(context).idFor("https://y.example")
+        SecurityWipe.stagePairing(context, y, "https://y.example")
+        val offered = PushStore(context).unifiedPushCredential(y)
+        assertNotEquals(first.token, offered?.token)
+        assertNotEquals(first.auth, offered?.auth)
+        assertNotEquals(first.p256dh, offered?.p256dh)
+    }
+
+    @Test fun removedPairingsEndpointIsNotOfferedToAnotherServer() {
+        val first = PushCredential(PushCredential.UNIFIED_PUSH, "https://push.example.net/first", "p256dh-1", "auth-1")
+        val store = PairingStore(context)
+        val x = store.idFor("https://x.example")
+        PushStore(context).endpointChanged(x, paired = false, first)
+        store.save(PairedAccount("https://x.example", "d1", "Pixel", id = x)) // e.g. a migrated pairing, never staged
+        store.remove(x) // a failed re-pair forgets it locally; X still holds the endpoint
+        val y = store.idFor("https://y.example")
+        assertEquals(x, y)
+        SecurityWipe.stagePairing(context, y, "https://y.example")
+        assertNull(PushStore(context).unifiedPushCredential(y))
     }
 
     @Test fun singlePairingStateMovesToItsPairing() {

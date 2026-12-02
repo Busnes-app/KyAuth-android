@@ -457,6 +457,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Pair") { _, _ ->
                 // Resolved before the device key is replaced, so a missing endpoint never costs the pairing.
                 val id = store.idFor(pairing.serverUrl)
+                SecurityWipe.stagePairing(this, id, pairing.serverUrl)
                 val pushStore = PushStore(this)
                 val transport = pushStore.transport
                 val unifiedPush = pushStore.unifiedPushCredential(id)

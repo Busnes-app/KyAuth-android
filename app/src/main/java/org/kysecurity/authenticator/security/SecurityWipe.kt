@@ -82,6 +82,21 @@ object SecurityWipe {
     }
 
     /**
+     * Binds [id]'s push credentials to [serverUrl] before a pairing attempt sends them. Credentials
+     * another server may already hold are retired first (instance unregistered, push state cleared),
+     * so this server gets a fresh endpoint and keys. Retired before staging: an attempt that dies in
+     * between retires them again next time.
+     */
+    fun stagePairing(context: Context, id: String, serverUrl: String) {
+        val store = PairingStore(context)
+        if (store.stagedElsewhere(id, serverUrl)) {
+            runCatching { UnifiedPushRegistrar.unregister(context, id) }
+            PushStore(context).forget(id)
+        }
+        store.stage(id, serverUrl)
+    }
+
+    /**
      * KyAuth's own AndroidKeyStore entries, matched without pinning a separator: the aliases in use
      * are a mix of `kyauth_`, `kysignon-`, and `kyidentity-`, and requiring one spelling silently left
      * `DeviceSigningKey`'s keys behind. androidx's master key is deleted by name in step 5;
