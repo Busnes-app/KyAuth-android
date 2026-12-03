@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Capture per-brand store screenshots from the app's offline demo mode on a running emulator.
 # Usage: scripts/capture-screenshots.sh <emulator-serial> <Play|Github|Fdroid> [output-dir]
+# Note: Demo mode ticks TOTP countdowns every 1 s, which prevents `uiautomator dump` from reaching
+# idle once demo mode starts. Use `uiautomator dump` only on the static enrollment screen, and use
+# direct `screencap` / screen-relative coordinates once demo mode is active.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 serial=${1:-${ANDROID_SERIAL:-}}
 channel=${2:-Play}
 case $serial in emulator-*) ;; *) echo 'Name one disposable emulator (emulator-NNNN).' >&2; exit 1 ;; esac
 case $channel in
-    Play)   brand=krotri; brand_file="$ROOT/app/brand-build-krotri.json" ;;
-    Github|Fdroid) brand=ky; brand_file="$ROOT/app/brand-build.json" ;;
+    Play)          brand=krotri; brand_file="$ROOT/app/brand-build-krotri.json" ;;
+    Github|Fdroid) brand=ky;     brand_file="$ROOT/app/brand-build.json" ;;
     *) echo 'Channel must be Play, Github or Fdroid.' >&2; exit 1 ;;
 esac
 out=${3:-"$ROOT/build/screenshots/$brand"}
@@ -16,7 +19,6 @@ pkg="org.kysecurity.authenticator"
 apk="$ROOT/app/build/outputs/apk/${channel,,}/debug/app-${channel,,}-debug.apk"
 [ -f "$apk" ] || { echo "Debug APK not found: $apk" >&2; exit 1; }
 
-brand_name=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["products"]["kyauth"]["native"]["name"])' "$brand_file")
 operator_line=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["strings"]["operatorLine"])' "$brand_file")
 mkdir -p "$out"
 
@@ -83,14 +85,15 @@ for node in root.iter("node"):
     return 1
 }
 
-capture() {
+screencap_to() {
     local name=$1
-    local needle=$2
-    wait_for_text "$needle" 30
-    sleep 1
     adb_s exec-out screencap -p > "$out/$name.png"
     [ -s "$out/$name.png" ] || { echo "Empty screenshot: $out/$name.png" >&2; exit 1; }
 }
+
+read -r screen_w screen_h < <(adb_s shell wm size | awk '/Physical size:/ {split($3, a, "x"); print a[1], a[2]; exit}')
+settings_x=$((screen_w * 5 / 6))
+settings_y=$((screen_h - 140))
 
 adb_s shell settings put global window_animation_scale 0
 adb_s shell settings put global transition_animation_scale 0
@@ -108,30 +111,33 @@ adb_s install -r "$apk" >/dev/null
 adb_s shell cmd uimode night no
 adb_s shell pm clear "$pkg" >/dev/null
 adb_s shell am start -W -n "$pkg/.MainActivity" >/dev/null
-capture "01-pair-light" "$operator_line"
+wait_for_text "$operator_line" 30
+sleep 1
+screencap_to "01-pair-light"
 
 tap_text "Try demo"
-capture "02-codes-light" "Example Mail"
+sleep 1
+screencap_to "02-codes-light"
 
-# Demo push arrives ~3s after entering demo mode.
-capture "03-sign-in-request-light" "Approve"
+# Demo sign-in request fires ~3 s after entering demo mode.
+sleep 3
+screencap_to "03-sign-in-request-light"
 
-tap_text "Settings"
-capture "04-settings-light" "Demo mode"
+# Tap the rightmost Settings destination in the 3-item bottom navigation bar.
+adb_s shell input tap "$settings_x" "$settings_y"
+sleep 1
+screencap_to "04-settings-light"
 
-if ! dump_xml | grep -Fq "About $brand_name"; then
-    adb_s shell input swipe 500 1800 500 400 250
-    sleep 1
-fi
-tap_text "About $brand_name"
-capture "05-about-light" "$operator_line"
-
-# Dark mode screenshot (Heather Dark on Play, Busnes Dark on Ky)
+# Dark mode screenshots (Heather Dark on Play, Busnes Dark on Ky)
 adb_s shell cmd uimode night yes
 adb_s shell pm clear "$pkg" >/dev/null
 adb_s shell am start -W -n "$pkg/.MainActivity" >/dev/null
-wait_for_text "Try demo" 25
+wait_for_text "$operator_line" 30
+sleep 1
+screencap_to "05-pair-dark"
+
 tap_text "Try demo"
-capture "06-codes-dark" "Example Mail"
+sleep 1
+screencap_to "06-codes-dark"
 
 ls -1 "$out"
