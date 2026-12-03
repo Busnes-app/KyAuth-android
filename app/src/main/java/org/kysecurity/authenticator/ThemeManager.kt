@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 
-/** One half of a pair. Colours are ARGB. Values match ky-ui 0.11.0 `src/themes.js` and `src/tokens.css`. */
+/** One half of a pair. Colours are ARGB. Values match ky-ui `src/themes.js` and `src/tokens.css`. */
 internal data class ThemeHalf(
     val id: String,
     val name: String,
@@ -28,7 +28,13 @@ internal data class ThemeHalf(
     val successSoft get() = Themes.mix(success, Themes.SOFT_PERCENT, panel)
 }
 
-internal data class ThemePair(val id: String, val name: String, val light: ThemeHalf, val dark: ThemeHalf)
+internal data class ThemePair(
+    val id: String,
+    val name: String,
+    val light: ThemeHalf,
+    val dark: ThemeHalf,
+    val brand: String? = null,
+)
 
 enum class ThemeMode(val id: String, val label: String) {
     SYSTEM("system", "System default"),
@@ -38,7 +44,7 @@ enum class ThemeMode(val id: String, val label: String) {
 
 internal data class ThemeSelection(val pairId: String, val mode: ThemeMode)
 
-/** The six suite pairs and the rules for saved choices. No Android types, so JVM tests can run it. */
+/** The suite pairs and the rules for saved choices. No Android types, so JVM tests can run it. */
 internal object Themes {
     const val SOFT_PERCENT = 12
 
@@ -66,11 +72,19 @@ internal object Themes {
 
     // Busnes lines are translucent ink (#AARRGGBB). Nord's accent-soft is rgba(136,192,208,.2) flattened onto its panel.
     // Forest's success is teal, because the shared green sits too close to its green accent.
-    val pairs = listOf(
+    // Damson's danger is vermilion, because the shared crimson sits too close to its berry accent.
+    val allPairs = listOf(
         ThemePair(
             "busnes-pair", "Busnes",
             half("busnes-light", "Busnes Light", false, "#f8f6f0", "#ffffff", "#566461", "#182326", "#bf3f18", "#fbf0ec", "#38182326", "#ffffff"),
             half("busnes-dark", "Busnes Dark", true, "#182326", "#1f2b2e", "#b3bcb8", "#f2efe8", "#f5865f", "#2b2622", "#3df2efe8", "#182326"),
+            brand = "ky",
+        ),
+        ThemePair(
+            "heather-pair", "Heather",
+            half("heather-light", "Heather Light", false, "#f3f4f7", "#ffffff", "#4c5061", "#1b1e2b", "#5b4482", "#ece8f5", "#c8cbd6", "#ffffff"),
+            half("heather-dark", "Heather Dark", true, "#1e212b", "#282c38", "#bcc1d4", "#eff1f7", "#baa6e3", "#35314a", "#43485c", "#1e212b"),
+            brand = "krotri",
         ),
         ThemePair(
             "matter-pair", "Matter",
@@ -78,9 +92,9 @@ internal object Themes {
             half("dark-matter", "Matter Dark", true, "#1d1b19", "#292725", "#cfc6bb", "#f0e9df", "#c29a72", "#49392c", "#45403a", "#24170f", listOf("Dark Matter", "Current")),
         ),
         ThemePair(
-            "ocean-pair", "Ocean",
-            half("white-cliffs", "Ocean Light", false, "#f7f9fb", "#ffffff", "#2e4c63", "#163246", "#1d5fa6", "#dde9f7", "#c7d6df", "#ffffff", listOf("White Cliffs", "Cliffs")),
-            half("ocean", "Ocean Dark", true, "#0f1b24", "#152a36", "#b8d8e8", "#e0f2fb", "#6aa8e8", "#1f3a55", "#2f5567", "#0a1b22", listOf("Ocean")),
+            "keystone-pair", "Keystone",
+            half("keystone-light", "Keystone Light", false, "#f4f4f9", "#ffffff", "#4b4d63", "#181926", "#4c42b3", "#eae8fa", "#cacad9", "#ffffff"),
+            half("keystone-dark", "Keystone Dark", true, "#13141f", "#1c1e2e", "#b5b8cf", "#eff0fa", "#a59eff", "#28284a", "#383a54", "#13141f"),
         ),
         ThemePair(
             "forest-pair", "Forest",
@@ -88,9 +102,9 @@ internal object Themes {
             half("forest", "Forest Dark", true, "#142018", "#1f2f24", "#c7dbc7", "#e3f0df", "#8faa74", "#3a5837", "#4f694f", "#12200f", listOf("Forest"), success = "#6ee0d0"),
         ),
         ThemePair(
-            "ky-pair", "Ky",
-            half("polished-ky", "Ky Light", false, "#eef2f6", "#ffffff", "#475569", "#0f172a", "#08758b", "#daf2f4", "#c2cdd8", "#ffffff", listOf("Polished Ky")),
-            half("patina-ky", "Ky Dark", true, "#10161e", "#1b2530", "#afbdca", "#e2e8f0", "#6fc9cc", "#203d41", "#34414d", "#10161e", listOf("Patina Ky", "patina", "Patina Ky (base)")),
+            "damson-pair", "Damson",
+            half("damson-light", "Damson Light", false, "#f5f4f6", "#ffffff", "#504b57", "#1f1b24", "#882c5b", "#f6e5ee", "#cfc9d4", "#ffffff", danger = "#bd2315"),
+            half("damson-dark", "Damson Dark", true, "#1d1d26", "#272733", "#c2bfd0", "#f2f0f7", "#e391c2", "#412a3b", "#454457", "#1d1d26", danger = "#ff9173"),
         ),
         ThemePair(
             "nord-pair", "Nord",
@@ -99,11 +113,18 @@ internal object Themes {
         ),
     )
 
+    fun pairsForBrand(brand: String): List<ThemePair> = allPairs.filter { it.brand == null || it.brand == brand }
+
+    val pairs: List<ThemePair> = pairsForBrand(BuildConfig.BRAND_PROFILE)
+
+    val allHalves get() = allPairs.flatMap { listOf(it.light, it.dark) }
+
     val halves get() = pairs.flatMap { listOf(it.light, it.dark) }
 
-    val DEFAULT = ThemeSelection("busnes-pair", ThemeMode.SYSTEM)
+    val DEFAULT = ThemeSelection(BuildConfig.DEFAULT_THEME_PAIR, ThemeMode.SYSTEM)
 
-    fun pair(id: String?): ThemePair = pairs.firstOrNull { it.id == id } ?: pairs.first()
+    fun pair(id: String?): ThemePair =
+        pairs.firstOrNull { it.id == id } ?: pairs.firstOrNull { it.id == DEFAULT.pairId } ?: pairs.first()
 
     fun mode(id: String?): ThemeMode = ThemeMode.entries.firstOrNull { it.id == id } ?: ThemeMode.SYSTEM
 
@@ -118,10 +139,10 @@ internal object Themes {
     }
 
     /**
-     * Maps a theme name saved before the pairs. A half that still exists (Busnes Light, Ocean,
-     * Patina Ky, ...) selects its pair with that half forced, because the user chose the mode by
-     * choosing it. A removed palette (Tropics, Coffee, Sky, ...), "Follow phone" or nothing
-     * resets to Busnes following the system.
+     * Maps a theme name saved before the pairs. A half that still exists in this brand's catalog
+     * selects its pair with that half forced, because the user chose the mode by choosing it.
+     * A removed palette (Tropics, Ocean, Ky, ...), "Follow phone" or nothing resets to the
+     * build's default pair following the system.
      */
     fun migrate(legacyName: String?): ThemeSelection {
         if (legacyName == null) return DEFAULT

@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.kysecurity.authenticator.BuildConfig
 
 class TrustedConsumersTest {
     private val play = TrustedConsumers.PINS.getValue("org.kysecurity.mail").first()
@@ -14,7 +15,7 @@ class TrustedConsumersTest {
     fun decide_acceptsPinnedPackageWithPinnedCert() {
         val caller = TrustedConsumers.decide(listOf("org.kysecurity.mail"), { setOf(play) }, null)
         assertEquals("org.kysecurity.mail", caller?.packageName)
-        assertEquals("KyPost", caller?.label)
+        assertEquals(BuildConfig.MAIL_NAME, caller?.label)
     }
 
     @Test

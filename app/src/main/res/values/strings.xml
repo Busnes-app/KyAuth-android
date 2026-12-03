@@ -27,7 +27,7 @@
     <string name="copy_code">Code copied to clipboard</string>
     <string name="no_totp_entries">No TOTP entries. Tap + to add an account.</string>
     <string name="about_version_badge">v%1$s</string>
-    <string name="about_body">Developed by Busnes.app\n©%1$d - Licensed under the MIT License</string>
+    <string name="about_body">%1$s\n©%2$d - Licensed under the MIT License</string>
     <string name="about_license_label">MIT License</string>
     <string name="about_privacy">Privacy policy</string>
     <string name="about_privacy_url" translatable="false">https://busnes.app/privacy.html</string>
