@@ -1,6 +1,9 @@
 package org.kysecurity.authenticator
 
 import android.content.Context
+import android.content.Intent
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -22,6 +25,9 @@ import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.security.AppLockManager
 
+private const val EMPTY_ACTIVITY =
+    "org.kysecurity.authenticator.test/androidx.test.core.app.InstrumentationActivityInvoker\$EmptyActivity"
+
 /** Fake unlocked state; does not simulate biometric authentication. */
 @RunWith(AndroidJUnit4::class)
 class LockClearsDialogsTest {
@@ -30,6 +36,7 @@ class LockClearsDialogsTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Before fun setup() {
+        finishEmptyActivity()
         PairingStore(context).save(PairedAccount("https://example.test", "fixture-device", "Fixture"))
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -40,6 +47,34 @@ class LockClearsDialogsTest {
                 AppLockManager::class.java.getDeclaredField(field).apply { isAccessible = true }.set(AppLockManager, value)
             }
         }
+    }
+
+    /**
+     * A previous ActivityScenario.close() leaves androidx.test's EmptyActivity up until an async
+     * broadcast finishes it. Left alive, moveToState(CREATED) reuses its task, and the late
+     * finish brings MainActivity back to RESUMED. Finish it before launching.
+     */
+    private fun finishEmptyActivity() {
+        context.sendBroadcast(Intent("androidx.test.core.app.InstrumentationActivityInvoker.FINISH_EMPTY_ACTIVITIES"))
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        while (emptyActivityInHistory()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "androidx.test's EmptyActivity never finished" }
+            SystemClock.sleep(50)
+        }
+    }
+
+    private fun emptyActivityInHistory() = shell("dumpsys activity activities").lines()
+        .any { "Hist" in it && EMPTY_ACTIVITY.substringAfter('/') in it }
+
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
+    ).use { it.readBytes().decodeToString() }
+
+    @Test fun setupFinishesALeftoverEmptyActivity() {
+        shell("am start -W -n $EMPTY_ACTIVITY")
+        assertTrue("Leftover EmptyActivity was not started", emptyActivityInHistory())
+        finishEmptyActivity()
+        assertFalse(emptyActivityInHistory())
     }
 
     @After fun cleanup() {
