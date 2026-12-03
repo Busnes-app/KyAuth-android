@@ -15,18 +15,46 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 class ThemesTest {
+    private val isKrotri = BuildConfig.BRAND_PROFILE == "krotri"
+    private val defaultPairId = if (isKrotri) "heather-pair" else "busnes-pair"
+
     @Test
-    fun sixPairsOfTwelveHalvesWithBusnesFirst() {
-        assertEquals(listOf("Busnes", "Matter", "Ocean", "Forest", "Ky", "Nord"), Themes.pairs.map { it.name })
+    fun sixPairsOfTwelveHalvesWithBrandDefaultFirst() {
+        val expected = if (isKrotri) {
+            listOf("Heather", "Matter", "Keystone", "Forest", "Damson", "Nord")
+        } else {
+            listOf("Busnes", "Matter", "Keystone", "Forest", "Damson", "Nord")
+        }
+        assertEquals(expected, Themes.pairs.map { it.name })
         assertEquals(12, Themes.halves.map { it.id }.toSet().size)
-        Themes.pairs.forEach { assertTrue(!it.light.dark && it.dark.dark) }
-        assertEquals(ThemeSelection("busnes-pair", ThemeMode.SYSTEM), Themes.DEFAULT)
+        assertEquals(14, Themes.allHalves.map { it.id }.toSet().size)
+        Themes.allPairs.forEach { assertTrue(!it.light.dark && it.dark.dark) }
+        assertEquals(ThemeSelection(defaultPairId, ThemeMode.SYSTEM), Themes.DEFAULT)
     }
 
     @Test
-    fun busnesHalvesMigrateWithTheirModeForced() {
-        assertEquals(ThemeSelection("busnes-pair", ThemeMode.LIGHT), Themes.migrate("Busnes Light"))
-        assertEquals(ThemeSelection("busnes-pair", ThemeMode.DARK), Themes.migrate("Busnes Dark"))
+    fun brandCatalogsSwapBusnesAndHeather() {
+        assertEquals(
+            listOf("Busnes", "Matter", "Keystone", "Forest", "Damson", "Nord"),
+            Themes.pairsForBrand("ky").map { it.name },
+        )
+        assertEquals(
+            listOf("Heather", "Matter", "Keystone", "Forest", "Damson", "Nord"),
+            Themes.pairsForBrand("krotri").map { it.name },
+        )
+    }
+
+    @Test
+    fun defaultBrandHalvesMigrateWithTheirModeForced() {
+        if (isKrotri) {
+            assertEquals(ThemeSelection("heather-pair", ThemeMode.LIGHT), Themes.migrate("Heather Light"))
+            assertEquals(ThemeSelection("heather-pair", ThemeMode.DARK), Themes.migrate("Heather Dark"))
+            assertEquals(Themes.DEFAULT, Themes.migrate("Busnes Dark"))
+        } else {
+            assertEquals(ThemeSelection("busnes-pair", ThemeMode.LIGHT), Themes.migrate("Busnes Light"))
+            assertEquals(ThemeSelection("busnes-pair", ThemeMode.DARK), Themes.migrate("Busnes Dark"))
+            assertEquals(Themes.DEFAULT, Themes.migrate("Heather Dark"))
+        }
     }
 
     @Test
@@ -34,39 +62,42 @@ class ThemesTest {
         val expected = mapOf(
             "Dark Matter" to ThemeSelection("matter-pair", ThemeMode.DARK),
             "Light Matter" to ThemeSelection("matter-pair", ThemeMode.LIGHT),
-            "Ocean" to ThemeSelection("ocean-pair", ThemeMode.DARK),
-            "White Cliffs" to ThemeSelection("ocean-pair", ThemeMode.LIGHT),
             "Forest" to ThemeSelection("forest-pair", ThemeMode.DARK),
-            "Patina Ky" to ThemeSelection("ky-pair", ThemeMode.DARK),
-            "Polished Ky" to ThemeSelection("ky-pair", ThemeMode.LIGHT),
+            "Paper Clean" to ThemeSelection("nord-pair", ThemeMode.LIGHT),
+            "Nord" to ThemeSelection("nord-pair", ThemeMode.DARK),
         )
         expected.forEach { (name, selection) -> assertEquals(name, selection, Themes.migrate(name)) }
     }
 
     @Test
-    fun removedOrMissingChoicesResetToBusnesFollowingTheSystem() {
-        listOf(null, "Follow phone", "Tropics", "Tropic Night", "Coffee", "Cyber Punk", "Neon Purple", "Space", "Sky", "Sun", "", "busnes-pair")
-            .forEach { assertEquals("$it", Themes.DEFAULT, Themes.migrate(it)) }
+    fun removedOrMissingChoicesResetToDefaultFollowingTheSystem() {
+        listOf(
+            null, "Follow phone", "Tropics", "Tropic Night", "Coffee", "Cyber Punk",
+            "Neon Purple", "Space", "Sky", "Sun", "Ocean", "White Cliffs",
+            "Patina Ky", "Polished Ky", "", defaultPairId,
+        ).forEach { assertEquals("$it", Themes.DEFAULT, Themes.migrate(it)) }
     }
 
     @Test
     fun unknownSavedPairOrModeFallsBack() {
-        assertEquals("busnes-pair", Themes.pair("tropics-pair").id)
+        assertEquals(defaultPairId, Themes.pair("tropics-pair").id)
+        assertEquals(defaultPairId, Themes.pair("ocean-pair").id)
+        assertEquals(defaultPairId, Themes.pair("ky-pair").id)
         assertEquals(ThemeMode.SYSTEM, Themes.mode("sepia"))
     }
 
     @Test
     fun modeChoosesTheHalf() {
-        val ky = ThemeSelection("ky-pair", ThemeMode.SYSTEM)
-        assertEquals("polished-ky", Themes.resolve(ky, systemDark = false).id)
-        assertEquals("patina-ky", Themes.resolve(ky, systemDark = true).id)
-        assertEquals("patina-ky", Themes.resolve(ky.copy(mode = ThemeMode.DARK), systemDark = false).id)
-        assertEquals("polished-ky", Themes.resolve(ky.copy(mode = ThemeMode.LIGHT), systemDark = true).id)
+        val damson = ThemeSelection("damson-pair", ThemeMode.SYSTEM)
+        assertEquals("damson-light", Themes.resolve(damson, systemDark = false).id)
+        assertEquals("damson-dark", Themes.resolve(damson, systemDark = true).id)
+        assertEquals("damson-dark", Themes.resolve(damson.copy(mode = ThemeMode.DARK), systemDark = false).id)
+        assertEquals("damson-light", Themes.resolve(damson.copy(mode = ThemeMode.LIGHT), systemDark = true).id)
     }
 
     @Test
     fun softTintsMatchKyUiColorMix() {
-        val busnes = Themes.pairs.first()
+        val busnes = Themes.allPairs.first { it.id == "busnes-pair" }
         assertEquals(0xfff5e3ea.toInt(), busnes.light.dangerSoft)
         assertEquals(0xff3a373e.toInt(), busnes.dark.dangerSoft)
     }
@@ -77,7 +108,7 @@ class ThemesTest {
         assertEquals(2.0425, ciede2000(doubleArrayOf(50.0, 2.6772, -79.7751), doubleArrayOf(50.0, 0.0, -82.7485)), 1e-4)
     }
 
-    /** Port of ky-ui `scripts/check-status-colours.mjs`: 15 checks per half, 180 in all. */
+    /** Port of ky-ui `scripts/check-status-colours.mjs`: 15 checks per half, 210 in all across 14 halves. */
     @Test
     fun statusColoursPassTheKyUiGate() {
         val failures = mutableListOf<String>()
@@ -86,7 +117,7 @@ class ThemesTest {
             checks++
             if (!(value >= min)) failures += "$id: $name ${"%.2f".format(value)} < $min"
         }
-        for (half in Themes.halves) {
+        for (half in Themes.allHalves) {
             val statuses = listOf(
                 Triple("danger", half.danger, half.dangerSoft),
                 Triple("warning", half.warning, half.warningSoft),
@@ -103,13 +134,13 @@ class ThemesTest {
                 check(half.id, "ΔE $a–$b", deltaE(named.getValue(a), named.getValue(b)), 10.0)
             }
         }
-        assertEquals(180, checks)
+        assertEquals(210, checks)
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
     @Test
     fun bodyTextAndButtonsAreReadable() {
-        for (half in Themes.halves) {
+        for (half in Themes.allHalves) {
             for (surface in listOf(half.bg, half.panel)) {
                 assertTrue("${half.id} ink", contrast(half.ink, surface) >= 4.5)
                 assertTrue("${half.id} inkStrong", contrast(half.inkStrong, surface) >= 4.5)

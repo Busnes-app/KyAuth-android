@@ -21,20 +21,24 @@ class ThemeManagerTest {
         val night = withNight(true)
         val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
+        val isKrotri = BuildConfig.BRAND_PROFILE == "krotri"
+        val defaultName = if (isKrotri) "Heather" else "Busnes"
+        val defaultLightBg = if (isKrotri) 0xfff3f4f7.toInt() else 0xfff8f6f0.toInt()
+        val defaultDarkBg = if (isKrotri) 0xff1e212b.toInt() else 0xff182326.toInt()
         try {
-            assertEquals("Busnes", ThemeManager.pairName(context))
+            assertEquals(defaultName, ThemeManager.pairName(context))
             assertEquals(ThemeMode.SYSTEM, ThemeManager.mode(context))
-            assertEquals(0xfff8f6f0.toInt(), ThemeManager.color(context, R.color.ky_background))
-            assertEquals(0xff182326.toInt(), ThemeManager.color(night, R.color.ky_background))
-            ThemeManager.setPair(context, "Ky")
-            assertEquals(0xffeef2f6.toInt(), ThemeManager.color(context, R.color.ky_background))
-            assertEquals(0xff10161e.toInt(), ThemeManager.color(night, R.color.ky_background))
+            assertEquals(defaultLightBg, ThemeManager.color(context, R.color.ky_background))
+            assertEquals(defaultDarkBg, ThemeManager.color(night, R.color.ky_background))
+            ThemeManager.setPair(context, "Damson")
+            assertEquals(0xfff5f4f6.toInt(), ThemeManager.color(context, R.color.ky_background))
+            assertEquals(0xff1d1d26.toInt(), ThemeManager.color(night, R.color.ky_background))
             ThemeManager.setMode(context, ThemeMode.DARK)
-            assertEquals(0xff10161e.toInt(), ThemeManager.color(context, R.color.ky_background))
+            assertEquals(0xff1d1d26.toInt(), ThemeManager.color(context, R.color.ky_background))
             ThemeManager.setMode(context, ThemeMode.LIGHT)
-            assertEquals(0xffeef2f6.toInt(), ThemeManager.color(night, R.color.ky_background))
+            assertEquals(0xfff5f4f6.toInt(), ThemeManager.color(night, R.color.ky_background))
             ThemeManager.setPair(context, "unknown")
-            assertEquals("Ky", ThemeManager.pairName(context))
+            assertEquals("Damson", ThemeManager.pairName(context))
         } finally {
             prefs.edit().clear().commit()
         }
@@ -44,15 +48,16 @@ class ThemeManagerTest {
     fun legacySavedThemeMigratesOnceAndIsRemoved() {
         val context = withNight(false)
         val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+        val defaultName = if (BuildConfig.BRAND_PROFILE == "krotri") "Heather" else "Busnes"
         try {
-            prefs.edit().clear().putString("theme", "Busnes Dark").commit()
-            assertEquals(0xff182326.toInt(), ThemeManager.color(context, R.color.ky_background))
-            assertEquals("Busnes", ThemeManager.pairName(context))
+            prefs.edit().clear().putString("theme", "Dark Matter").commit()
+            assertEquals(0xff1d1b19.toInt(), ThemeManager.color(context, R.color.ky_background))
+            assertEquals("Matter", ThemeManager.pairName(context))
             assertEquals(ThemeMode.DARK, ThemeManager.mode(context))
             assertFalse(prefs.contains("theme"))
 
             prefs.edit().clear().putString("theme", "Coffee").commit()
-            assertEquals("Busnes", ThemeManager.pairName(context))
+            assertEquals(defaultName, ThemeManager.pairName(context))
             assertEquals(ThemeMode.SYSTEM, ThemeManager.mode(context))
             assertFalse(prefs.contains("theme"))
         } finally {

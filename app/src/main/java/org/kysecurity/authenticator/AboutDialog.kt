@@ -53,7 +53,7 @@ fun showAboutDialog(activity: Activity) {
     })
     container.addView(header)
     container.addView(TextView(activity).apply {
-        text = activity.getString(R.string.about_body, Calendar.getInstance().get(Calendar.YEAR))
+        text = activity.getString(R.string.about_body, BuildConfig.OPERATOR_LINE, Calendar.getInstance().get(Calendar.YEAR))
         textSize = 14f
         setTextColor(mutedColor)
         setLineSpacing(dp(4).toFloat(), 1f)

@@ -447,6 +447,13 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(progress)
         root.addView(error)
+        root.addView(TextView(this).apply {
+            text = BuildConfig.OPERATOR_LINE
+            textSize = 12f
+            gravity = Gravity.CENTER_HORIZONTAL
+            setTextColor(ThemeManager.color(context, R.color.ky_muted))
+            setPadding(0, dp(20), 0, dp(8))
+        }, fullWidthParams())
     }
 
     private fun showPairingConfirmation(pairing: QrPairing) {
@@ -1638,7 +1645,7 @@ class MainActivity : AppCompatActivity() {
         val systemAccount = KyIdentityAccount.of(this, account)
         val signOnState = when {
             !account.canSignOn -> "Suite app sign-in: off for this device (turn it on at the ${BuildConfig.IDENTITY_NAME} devices page, then unpair this phone and pair it again)"
-            systemAccount != null -> "Suite app sign-in: on. KyPost and other suite apps can use this account."
+            systemAccount != null -> "Suite app sign-in: on. ${BuildConfig.MAIL_NAME} and other suite apps can use this account."
             else -> "Suite app sign-in: account missing"
         }
         accountSection.addView(when {

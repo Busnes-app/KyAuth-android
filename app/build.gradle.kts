@@ -29,15 +29,62 @@ val signingMaterial: Map<String, String>? = run {
     }
 }
 
-// Display names from ky-ui's generated brand-build.json. Refresh with
-// `node <ky-ui>/scripts/brand.mjs [brand.json] > app/brand-build.json` (Node 26).
+// Display names and defaults from ky-ui's generated brand-build files.
+// Play ships Krotri; F-Droid and GitHub ship Ky (owner decision, 2026-12-03).
+// Refresh from ky-ui:
+//   `node <ky-ui>/scripts/brand.mjs > app/brand-build.json`
+//   `KY_BRAND=krotri node <ky-ui>/scripts/brand.mjs > app/brand-build-krotri.json`
 @Suppress("UNCHECKED_CAST")
-val brandProducts = (groovy.json.JsonSlurper().parseText(
-    providers.fileContents(layout.projectDirectory.file("brand-build.json")).asText.get(),
-) as Map<String, Any>)["products"] as Map<String, Map<String, Map<String, String>>>
-fun brandName(product: String, key: String = "name"): String = brandProducts.getValue(product).getValue("native").getValue(key).also {
+fun loadBrand(fileName: String): Map<String, Any> = groovy.json.JsonSlurper().parseText(
+    providers.fileContents(layout.projectDirectory.file(fileName)).asText.get(),
+) as Map<String, Any>
+
+fun safeBrandText(value: String, label: String): String = value.also {
     // Used verbatim in XML resources and Kotlin source, so refuse anything needing escaping.
-    require(Regex("""[\p{L}\p{N} .\-]+""").matches(it)) { "brand-build.json $product.$key needs escaping: $it" }
+    require(Regex("""[\p{L}\p{N} .,\-]+""").matches(it)) { "$label needs escaping: $it" }
+}
+
+@Suppress("UNCHECKED_CAST")
+fun brandProduct(brand: Map<String, Any>, product: String, key: String = "name"): String {
+    val products = brand["products"] as Map<String, Map<String, Map<String, String>>>
+    return safeBrandText(products.getValue(product).getValue("native").getValue(key), "$product.$key")
+}
+
+@Suppress("UNCHECKED_CAST")
+fun brandString(brand: Map<String, Any>, key: String): String {
+    val strings = brand["strings"] as Map<String, String>
+    return safeBrandText(strings.getValue(key), "strings.$key")
+}
+
+fun brandDefaultThemePair(brand: Map<String, Any>, profile: String): String {
+    val raw = brand["defaultTheme"] as? String ?: "system"
+    return when {
+        raw == "system" -> if (profile == "krotri") "heather-pair" else "busnes-pair"
+        Regex("""[a-z0-9\-]+""").matches(raw) -> raw
+        else -> error("invalid defaultTheme in brand profile $profile: $raw")
+    }
+}
+
+val kyBrand = loadBrand("brand-build.json")
+val krotriBrand = loadBrand("brand-build-krotri.json")
+
+fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: String, brand: Map<String, Any>) {
+    val appName = brandProduct(brand, "kyauth")
+    val launcherLabel = brandProduct(brand, "kyauth", "launcherLabel")
+    val identityName = brandProduct(brand, "kyidentity")
+    val mailName = brandProduct(brand, "kypost")
+    val operatorLine = brandString(brand, "operatorLine")
+    val defaultThemePair = brandDefaultThemePair(brand, profile)
+    buildConfigField("String", "BRAND_PROFILE", "\"$profile\"")
+    // Strings take the app as %1$s and the identity server as %2$s (Context.branded).
+    buildConfigField("String", "BRAND_NAME", "\"$appName\"")
+    buildConfigField("String", "IDENTITY_NAME", "\"$identityName\"")
+    buildConfigField("String", "MAIL_NAME", "\"$mailName\"")
+    buildConfigField("String", "OPERATOR_LINE", "\"$operatorLine\"")
+    buildConfigField("String", "DEFAULT_THEME_PAIR", "\"$defaultThemePair\"")
+    // Under the phone icon: launcherLabel (Auth on Play/Krotri, KyAuth on Ky). Accounts list shows identity_name.
+    resValue("string", "app_name", launcherLabel)
+    resValue("string", "identity_name", identityName)
 }
 
 android {
@@ -52,12 +99,6 @@ android {
         versionName = "0.6.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "ALLOW_SCREENSHOTS", "false")
-        // Strings take the app as %1$s and the identity server as %2$s (Context.branded).
-        buildConfigField("String", "BRAND_NAME", "\"${brandName("kyauth")}\"")
-        buildConfigField("String", "IDENTITY_NAME", "\"${brandName("kyidentity")}\"")
-        // Under the phone icon: the short label (owner, 2026-12-01). The Accounts list shows the identity name.
-        resValue("string", "app_name", brandName("kyauth", "launcherLabel"))
-        resValue("string", "identity_name", brandName("kyidentity"))
     }
 
     signingConfigs {
@@ -73,7 +114,7 @@ android {
 
     buildFeatures {
         buildConfig = true
-        resValues = true // app_name and identity_name, above
+        resValues = true // app_name and identity_name, per flavor
     }
 
     // F-Droid rejects the Google-encrypted dependency block in an APK; Play reads it from the bundle.
@@ -87,15 +128,18 @@ android {
             dimension = "channel"
             isDefault = true
             buildConfigField("boolean", "HAS_FCM", "true")
+            applyBrand("krotri", krotriBrand)
         }
         create("github") {
             dimension = "channel"
             buildConfigField("boolean", "HAS_FCM", "true")
+            applyBrand("ky", kyBrand)
         }
         // F-Droid ships no Google code: UnifiedPush only, zxing for QR.
         create("fdroid") {
             dimension = "channel"
             buildConfigField("boolean", "HAS_FCM", "false")
+            applyBrand("ky", kyBrand)
         }
     }
 

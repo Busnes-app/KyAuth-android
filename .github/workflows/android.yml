@@ -80,7 +80,7 @@ jobs:
       - name: Calibrate native TLS peers
         working-directory: scripts/tls-fixtures
         run: GODEBUG=fips140=off go test -race -count=1 ./...
-      - run: shellcheck scripts/test-android.sh
+      - run: shellcheck scripts/test-android.sh scripts/capture-screenshots.sh
       - run: python3 scripts/test-native-tls-gate.py
       - name: Enable KVM
         run: |
@@ -105,8 +105,9 @@ jobs:
             adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
             # No PIN here: SecureLockScreen sets one only around the Keystore tests, so no PIN
             # keyguard can interrupt the UI tests.
-            until [ -f "$RUNNER_TEMP/prebuild.rc" ]; do sleep 5; done; cat "$RUNNER_TEMP/prebuild.log"; exit "$(cat "$RUNNER_TEMP/prebuild.rc")"
+            until [ -f "$RUNNER_TEMP/prebuild.rc" ]; do sleep 5; done; cat "$RUNNER_TEMP/prebuild.log"; rc=$(cat "$RUNNER_TEMP/prebuild.rc"); [ "$rc" -eq 0 ] || exit "$rc"
             scripts/test-android.sh "$(adb get-serialno)" ${{ matrix.channel }}
+            scripts/capture-screenshots.sh "$(adb get-serialno)" ${{ matrix.channel }}
       # Keep passing and failing native counters alongside the complete device report.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -124,6 +125,13 @@ jobs:
             .tls-fixtures/run.*/android-test-results/
             .tls-fixtures/run.*/native-tls-gate.txt
           retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-screenshots-${{ matrix.channel }}
+          path: build/screenshots/*/*.png
+          if-no-files-found: error
+          retention-days: 14
 
   verify:
     name: verify

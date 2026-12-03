@@ -23,11 +23,11 @@ object TrustedConsumers {
 
     private val CONSUMERS: Map<String, Consumer> = mapOf(
         "org.kysecurity.mail" to Consumer(
-            "KyPost",
+            BuildConfig.MAIL_NAME,
             setOf("6f78411156058c1d27d5160699b73c0f45de266282383d8ca4361592e03a6c8e"),
         ),
         "org.kysecurity.mail.fdroid" to Consumer(
-            "KyPost",
+            BuildConfig.MAIL_NAME,
             setOf("6f78411156058c1d27d5160699b73c0f45de266282383d8ca4361592e03a6c8e"),
         ),
     )

@@ -1,1 +1,1 @@
-Push MFA for Krotri Account sign-ins and one-time codes locked to your phone.
+Push MFA for KyIdentity sign-ins and one-time codes locked to your phone.
