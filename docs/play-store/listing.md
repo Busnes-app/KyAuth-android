@@ -77,5 +77,6 @@ First public release.
 
 ## Images
 
-Icon, feature graphic and phone screenshots live in `fastlane/metadata/android/en-US/images/`,
-shared with F-Droid. `tools/` regenerates them.
+The Play Store Krotri icon (`icon.png`, 512×512) and feature graphic (`featureGraphic.png`,
+1024×500) live in `store/play/en-US/images/`. F-Droid's Ky listing assets stay in
+`fastlane/metadata/android/en-US/images/`.
