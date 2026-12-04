@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Krotri (Play) builds show the Krotri Auth mark inside the app (the sign-in hero), matching
+  the Krotri launcher icon. F-Droid and GitHub builds keep the Ky mark.
+
 - Pair with more than one KyIdentity server. Settings lists every paired server, each with its
   own Unpair and status, and **Add server** pairs another. Sign-in requests from any server show
   on Vault with their server's name, and unpairing one server leaves the others paired.
