@@ -41,7 +41,8 @@ fun loadBrand(fileName: String): Map<String, Any> = groovy.json.JsonSlurper().pa
 
 fun safeBrandText(value: String, label: String): String = value.also {
     // Used verbatim in XML resources and Kotlin source, so refuse anything needing escaping.
-    require(Regex("""[\p{L}\p{N} .,\-]+""").matches(it)) { "$label needs escaping: $it" }
+    // U+00A0 keeps "busnes.app LLC" and "Ky Technologies" on one line; it needs no escaping.
+    require(Regex("""[\p{L}\p{N} \u00A0.,\-]+""").matches(it)) { "$label needs escaping: $it" }
 }
 
 @Suppress("UNCHECKED_CAST")
@@ -82,6 +83,11 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: Strin
     buildConfigField("String", "MAIL_NAME", "\"$mailName\"")
     buildConfigField("String", "OPERATOR_LINE", "\"$operatorLine\"")
     buildConfigField("String", "DEFAULT_THEME_PAIR", "\"$defaultThemePair\"")
+    // Krotri builds pair only with Krotri Account and link its legal pages; Ky builds ask for a server.
+    val krotri = profile == "krotri"
+    buildConfigField("String", "IDENTITY_SERVER", if (krotri) "\"https://id.krotri.app\"" else "\"\"")
+    buildConfigField("String", "EULA_URL", if (krotri) "\"https://krotri.com/eula.html\"" else "\"\"")
+    buildConfigField("String", "PRIVACY_URL", if (krotri) "\"https://krotri.com/privacy.html\"" else "\"\"")
     // Under the phone icon: launcherLabel (Auth on Play/Krotri, KyAuth on Ky). Accounts list shows identity_name.
     resValue("string", "app_name", launcherLabel)
     resValue("string", "identity_name", identityName)

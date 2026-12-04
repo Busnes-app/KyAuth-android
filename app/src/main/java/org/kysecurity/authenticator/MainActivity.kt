@@ -349,18 +349,19 @@ class MainActivity : AppCompatActivity() {
 
         val account = store.account()
         demo = DemoMode.active(demo, account)
+        val enrolling = !demo && !showsVault()
         when {
             demo -> {
                 if (totpEntries.isEmpty()) totpEntries = DemoMode.entries().toMutableList()
                 renderDashboard(root, DemoMode.account)
             }
-            !showsVault() -> renderEnrollmentView(root)
+            enrolling -> renderEnrollmentView(root)
             !AppLockManager.isUnlocked() -> renderLockScreen(root, account)
             else -> renderDashboard(root, account)
         }
 
         backFromPairing.isEnabled = !demo && pairingRequested
-        setRootContentView(root)
+        setRootContentView(if (enrolling) withLegalFooter(root) else root)
     }
 
     /** Back from "Pair with KyIdentity" or "Add server" returns to the vault; enabled only while that enrolment shows. */
@@ -447,13 +448,6 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(progress)
         root.addView(error)
-        root.addView(TextView(this).apply {
-            text = BuildConfig.OPERATOR_LINE
-            textSize = 12f
-            gravity = Gravity.CENTER_HORIZONTAL
-            setTextColor(ThemeManager.color(context, R.color.ky_muted))
-            setPadding(0, dp(20), 0, dp(8))
-        }, fullWidthParams())
     }
 
     private fun showPairingConfirmation(pairing: QrPairing) {
@@ -554,7 +548,8 @@ class MainActivity : AppCompatActivity() {
         val tokenInput = EditText(this).apply { hint = "Pairing Token or PIN"; styleInput(this); noKeyboardLearning() }
         val userInput = EditText(this).apply { hint = "User ID"; styleInput(this) }
 
-        container.addView(serverInput)
+        // Krotri builds have their identity server built in and never ask for an address.
+        if (BuildConfig.IDENTITY_SERVER.isEmpty()) container.addView(serverInput)
         container.addView(tokenInput)
         container.addView(userInput)
 
@@ -563,11 +558,11 @@ class MainActivity : AppCompatActivity() {
             .setView(container)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Pair") { _, _ ->
-                val serverUrl = serverInput.text.toString().trim()
+                val serverUrl = BuildConfig.IDENTITY_SERVER.ifEmpty { serverInput.text.toString().trim() }
                 val tokenOrPin = tokenInput.text.toString().trim()
                 val userId = userInput.text.toString().trim().ifBlank { null }
                 if (serverUrl.isBlank() || tokenOrPin.isBlank()) {
-                    showPairingError(getString(R.string.manual_pairing_required))
+                    showPairingError(getString(if (BuildConfig.IDENTITY_SERVER.isEmpty()) R.string.manual_pairing_required else R.string.manual_pairing_token_required))
                     return@setPositiveButton
                 }
 

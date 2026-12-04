@@ -56,7 +56,7 @@ class BrandTest {
             assertEquals("Auth", launcherLabel)
             assertEquals("Krotri Account", BuildConfig.IDENTITY_NAME)
             assertEquals("Krotri Mail", BuildConfig.MAIL_NAME)
-            assertEquals("Krotri is operated by busnes.app LLC. Built on Ky Technologies.", BuildConfig.OPERATOR_LINE)
+            assertEquals("Krotri is operated by busnes.app\u00a0LLC. Built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             assertFalse("operatorLine must not claim a trade name", BuildConfig.OPERATOR_LINE.contains("trade name", ignoreCase = true))
             for (value in displayValues) {
                 assertFalse("Play flavor must not show Ky product name in '$value'", kyProductNames.containsMatchIn(value))
@@ -68,12 +68,22 @@ class BrandTest {
             assertEquals("KyAuth", launcherLabel)
             assertEquals("KyIdentity", BuildConfig.IDENTITY_NAME)
             assertEquals("KyPost", BuildConfig.MAIL_NAME)
-            assertEquals("Built on Ky Technologies.", BuildConfig.OPERATOR_LINE)
+            assertEquals("Built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             for (value in displayValues) {
                 assertFalse("non-Play flavor (${BuildConfig.FLAVOR}) must not show Krotri in '$value'", krotri.containsMatchIn(value))
             }
             assertTrue("non-Play offers Busnes", "Busnes" in themeNames)
             assertFalse("non-Play does not offer Heather", "Heather" in themeNames)
+        }
+    }
+
+    @Test
+    fun onlyKrotriBuildsHaveTheServerAndLegalLinksBuiltIn() {
+        val built = listOf(BuildConfig.IDENTITY_SERVER, BuildConfig.EULA_URL, BuildConfig.PRIVACY_URL)
+        if (isPlay) {
+            assertEquals(listOf("https://id.krotri.app", "https://krotri.com/eula.html", "https://krotri.com/privacy.html"), built)
+        } else {
+            assertEquals(listOf("", "", ""), built)
         }
     }
 

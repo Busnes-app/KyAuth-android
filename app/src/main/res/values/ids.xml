@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The sign-in footer's views, built in LegalFooter.kt. -->
+    <item name="legal_footer" type="id" />
+    <item name="legal_links" type="id" />
+    <item name="legal_operator_line" type="id" />
+</resources>
