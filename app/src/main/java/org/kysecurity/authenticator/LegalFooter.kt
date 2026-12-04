@@ -12,12 +12,11 @@ import androidx.core.graphics.Insets
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import kotlin.math.roundToInt
 
 /**
  * [column] above the sign-in footer every Ky app shares: EULA and Privacy Policy (Krotri builds),
- * then the operator line on one line, scaled down rather than wrapped. The footer spans the
- * screen edge to edge and sits on the navigation bar, so [column] gets no bottom inset.
+ * then the operator line (see [OperatorLineView]). The footer spans the screen edge to edge and
+ * sits on the navigation bar, so [column] gets no bottom inset.
  */
 internal fun MainActivity.withLegalFooter(column: View): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
@@ -43,14 +42,12 @@ private fun MainActivity.legalFooter() = LinearLayout(this).apply {
             addView(legalLink(getString(R.string.legal_privacy), BuildConfig.PRIVACY_URL))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
-    addView(TextView(context).apply {
+    addView(OperatorLineView(context).apply {
         id = R.id.legal_operator_line
         text = BuildConfig.OPERATOR_LINE
-        maxLines = 1
         gravity = Gravity.CENTER
         setTextColor(ThemeManager.color(context, R.color.ky_muted))
-        setAutoSizeTextTypeUniformWithConfiguration(sp(8f), sp(12f), maxOf(1, sp(0.5f)), TypedValue.COMPLEX_UNIT_PX)
-    }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(20)))
+    }, fullWidthParams())
 }
 
 private fun MainActivity.legalLink(label: String, url: String) = TextView(this).apply {
@@ -70,6 +67,3 @@ private fun MainActivity.legalLink(label: String, url: String) = TextView(this).
         }
     }
 }
-
-private fun MainActivity.sp(value: Float) =
-    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics).roundToInt()

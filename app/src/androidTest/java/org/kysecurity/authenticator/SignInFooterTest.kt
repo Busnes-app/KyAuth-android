@@ -1,6 +1,7 @@
 package org.kysecurity.authenticator
 
 import android.content.Context
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -53,6 +54,25 @@ class SignInFooterTest {
                     assertTrue("links sit above the operator line", links.bottom <= line.top)
                 } else {
                     assertNull("Ky builds link no Krotri pages", links)
+                }
+            }
+        }
+    }
+
+    @Test fun narrowScreenAtTheLargestFontWrapsTheWholeLine() {
+        LargeFontNarrowScreen().use {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                scenario.onActivity { a ->
+                    val line = a.findViewById<TextView>(R.id.legal_operator_line)
+                    val links = a.findViewById<View>(R.id.legal_links)
+                    assertEquals(BuildConfig.OPERATOR_LINE, line.text.toString())
+                    // Krotri's line overflows 360dp even at 8sp with font scale 2, so it wraps once, at 8sp; Ky's shorter line still fits.
+                    assertEquals("operator line rows", if (krotri) 2 else 1, line.lineCount)
+                    if (krotri) assertEquals(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 8f, a.resources.displayMetrics), line.textSize, 0.5f)
+                    assertWholeOperatorLine(line)
+                    assertAboveNavigationBar(line)
+                    if (krotri) assertTrue("links sit above the operator line", links.bottom <= line.top)
                 }
             }
         }
