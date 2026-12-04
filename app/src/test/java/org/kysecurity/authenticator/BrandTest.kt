@@ -78,6 +78,16 @@ class BrandTest {
     }
 
     @Test
+    fun onlyKrotriBuildsHaveTheServerAndLegalLinksBuiltIn() {
+        val built = listOf(BuildConfig.IDENTITY_SERVER, BuildConfig.EULA_URL, BuildConfig.PRIVACY_URL)
+        if (isPlay) {
+            assertEquals(listOf("https://id.krotri.app", "https://krotri.com/eula.html", "https://krotri.com/privacy.html"), built)
+        } else {
+            assertEquals(listOf("", "", ""), built)
+        }
+    }
+
+    @Test
     fun noHardcodedProductOrOldBrandNamesInResourcesOrSources() {
         val displayProducts = Regex("""\b(KyAuth|KyIdentity|KySignOn|KyPost|KyDrive|KyCalendar|KyNotes|KyMessages|KyVault|KyVerify|Krotri|Zentri)\b""")
         val zentriDomain = Regex("""zentri\.me""", RegexOption.IGNORE_CASE)
