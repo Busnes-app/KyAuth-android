@@ -71,6 +71,9 @@ class SignInFooterTest {
                     assertEquals("operator line rows", if (krotri) 2 else 1, line.lineCount)
                     if (krotri) assertEquals(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 8f, a.resources.displayMetrics), line.textSize, 0.5f)
                     assertWholeOperatorLine(line)
+                    // Owner, 4 Dec: "busnes.app" and "LLC" never on two lines; nor "Ky" and "Technologies".
+                    if (krotri) assertOnOneRow(line, "busnes.app\u00a0LLC")
+                    assertOnOneRow(line, "Ky\u00a0Technologies")
                     assertAboveNavigationBar(line)
                     if (krotri) assertTrue("links sit above the operator line", links.bottom <= line.top)
                 }
