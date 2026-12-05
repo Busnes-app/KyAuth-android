@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Capture per-brand store screenshots from the app's offline demo mode on a running emulator.
+# Capture per-brand screen gallery from the app's offline demo mode on a running emulator.
 # Usage: scripts/capture-screenshots.sh <emulator-serial> <Play|Github|Fdroid> [output-dir]
-# Note: Demo mode ticks TOTP countdowns every 1 s, which prevents `uiautomator dump` from reaching
-# idle once demo mode starts. Use `uiautomator dump` only on the static enrollment screen, and use
-# direct `screencap` / screen-relative coordinates once demo mode is active.
+# Note: Demo mode ticks TOTP countdowns every 1 s on the Vault tab, which prevents `uiautomator dump`
+# from reaching idle while Vault is open. Use `uiautomator dump` on static screens (Enrollment,
+# Manual dialog, Settings, Theme picker, About, Lock) and a computed tap to jump from Vault to Settings.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 serial=${1:-${ANDROID_SERIAL:-}}
 channel=${2:-Play}
 case $serial in emulator-*) ;; *) echo 'Name one disposable emulator (emulator-NNNN).' >&2; exit 1 ;; esac
 case $channel in
-    Play)          brand=krotri; brand_file="$ROOT/app/brand-build-krotri.json" ;;
-    Github|Fdroid) brand=ky;     brand_file="$ROOT/app/brand-build.json" ;;
+    Play)          brand=krotri; brand_file="$ROOT/app/brand-build-krotri.json"; expected_theme="Heather" ;;
+    Github|Fdroid) brand=ky;     brand_file="$ROOT/app/brand-build.json";        expected_theme="Busnes" ;;
     *) echo 'Channel must be Play, Github or Fdroid.' >&2; exit 1 ;;
 esac
 out=${3:-"$ROOT/build/screenshots/$brand"}
@@ -20,11 +20,15 @@ apk="$ROOT/app/build/outputs/apk/${channel,,}/debug/app-${channel,,}-debug.apk"
 [ -f "$apk" ] || { echo "Debug APK not found: $apk" >&2; exit 1; }
 
 operator_line=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["strings"]["operatorLine"])' "$brand_file")
+app_brand=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["products"]["kyauth"]["native"]["name"])' "$brand_file")
+rm -rf "$out"
 mkdir -p "$out"
 
 adb_s() { adb -s "$serial" "$@"; }
 
 cleanup() {
+    adb_s shell wm size reset >/dev/null 2>&1 || true
+    adb_s shell wm density reset >/dev/null 2>&1 || true
     adb_s shell cmd uimode night no >/dev/null 2>&1 || true
     adb_s shell am broadcast -a com.android.systemui.demo -e command exit >/dev/null 2>&1 || true
     adb_s shell pm clear "$pkg" >/dev/null 2>&1 || true
@@ -49,6 +53,14 @@ wait_for_text() {
     return 1
 }
 
+assert_absent_text() {
+    local needle=$1
+    if dump_xml | grep -Fq "$needle"; then
+        echo "Unexpected text present on screen: $needle" >&2
+        return 1
+    fi
+}
+
 tap_text() {
     local needle=$1
     local coords=""
@@ -64,15 +76,24 @@ try:
     root = ET.fromstring(raw[start:])
 except ET.ParseError:
     sys.exit(0)
+exact = None
+partial = None
 for node in root.iter("node"):
     text = node.attrib.get("text", "")
     desc = node.attrib.get("content-desc", "")
-    if needle in text or needle in desc:
-        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
-        if m:
-            x1, y1, x2, y2 = map(int, m.groups())
-            print((x1 + x2) // 2, (y1 + y2) // 2)
-            sys.exit(0)
+    m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
+    if not m:
+        continue
+    x1, y1, x2, y2 = map(int, m.groups())
+    xy = ((x1 + x2) // 2, (y1 + y2) // 2)
+    if text == needle or desc == needle:
+        exact = xy
+        break
+    if (needle in text or needle in desc) and partial is None:
+        partial = xy
+hit = exact or partial
+if hit:
+    print(hit[0], hit[1])
 ' "$needle")
         if [ -n "$coords" ]; then
             # shellcheck disable=SC2086 # two integers
@@ -86,14 +107,155 @@ for node in root.iter("node"):
 }
 
 screencap_to() {
-    local name=$1
-    adb_s exec-out screencap -p > "$out/$name.png"
-    [ -s "$out/$name.png" ] || { echo "Empty screenshot: $out/$name.png" >&2; exit 1; }
+    local dir=$1
+    local name=$2
+    adb_s exec-out screencap -p > "$dir/$name.png"
+    [ -s "$dir/$name.png" ] || { echo "Empty screenshot: $dir/$name.png" >&2; exit 1; }
 }
 
-read -r screen_w screen_h < <(adb_s shell wm size | awk '/Physical size:/ {split($3, a, "x"); print a[1], a[2]; exit}')
-settings_x=$((screen_w * 5 / 6))
-settings_y=$((screen_h - 140))
+current_geometry() {
+    local size_out dens_out size dens
+    size_out=$(adb_s shell wm size | tr -d '\r')
+    size=$(awk '/Override size:/ {s=$3} /Physical size:/ {p=$3} END {print (s ? s : p)}' <<<"$size_out")
+    dens_out=$(adb_s shell wm density | tr -d '\r')
+    dens=$(awk '/Override density:/ {d=$3} /Physical density:/ {p=$3} END {print (d ? d : p)}' <<<"$dens_out")
+    echo "${size%x*} ${size#*x} $dens"
+}
+
+settings_tap_coords() {
+    local w=$1 h=$2 dpi=$3
+    python3 -I -c '
+import sys
+w, h, dpi = map(int, sys.argv[1:4])
+width_dp = w * 160 // dpi
+if width_dp >= 840:
+    edge_px = 40 * dpi // 160
+    nav_w_dp = min(620, width_dp - 80)
+    nav_w_px = nav_w_dp * dpi // 160
+    nav_left = w - edge_px - nav_w_px
+elif width_dp >= 600:
+    nav_w_dp = min(620, width_dp - 56)
+    nav_w_px = nav_w_dp * dpi // 160
+    nav_left = (w - nav_w_px) // 2
+else:
+    edge_px = 20 * dpi // 160
+    nav_w_px = w - 2 * edge_px
+    nav_left = edge_px
+settings_x = nav_left + (nav_w_px * 5) // 6
+# Cover gesture nav (~74dp), 3-button nav (~96dp), and compact nav (~56dp)
+y1 = h - (74 * dpi // 160)
+y2 = h - (96 * dpi // 160)
+y3 = h - (56 * dpi // 160)
+print(settings_x, y1, y2, y3)
+' "$w" "$h" "$dpi"
+}
+
+hide_keyboard() {
+    if adb_s shell dumpsys window windows | tr -d '\r' | grep -A 20 'InputMethod}' | grep -qE 'mViewVisibility=0x0|mHasSurface=true' \
+        || adb_s shell dumpsys input_method | tr -d '\r' | grep -qE 'mInputShown=true|mWindowVisible=true|mDecorViewVisible=true'; then
+        adb_s shell input keyevent KEYCODE_BACK
+        sleep 1
+    fi
+}
+
+open_settings_from_vault() {
+    local w h dpi sx y1 y2 y3
+    read -r w h dpi < <(current_geometry)
+    read -r sx y1 y2 y3 < <(settings_tap_coords "$w" "$h" "$dpi")
+    for y in "$y1" "$y2" "$y3"; do
+        hide_keyboard
+        adb_s shell input tap "$sx" "$y"
+        if wait_for_text "Appearance" 6; then
+            return 0
+        fi
+    done
+    echo "Could not open Settings tab from Vault (geometry ${w}x${h}@${dpi})" >&2
+    return 1
+}
+
+capture_profile() {
+    local form=$1
+    local night=$2
+    local profile="${form}-${night}"
+    local dir="$out/$profile"
+    mkdir -p "$dir"
+
+    if [ "$form" = "tablet" ]; then
+        adb_s shell wm size 2560x1600
+        adb_s shell wm density 320
+    else
+        adb_s shell wm size reset
+        adb_s shell wm density reset
+    fi
+    if [ "$night" = "dark" ]; then
+        adb_s shell cmd uimode night yes
+    else
+        adb_s shell cmd uimode night no
+    fi
+    sleep 1
+
+    adb_s shell pm clear "$pkg" >/dev/null
+    adb_s shell am start -W -n "$pkg/.MainActivity" >/dev/null
+    wait_for_text "$operator_line" 30
+    if [ "$brand" = "krotri" ]; then
+        wait_for_text "EULA" 10
+        wait_for_text "Privacy Policy" 10
+    fi
+    sleep 1
+    screencap_to "$dir" "01-signin"
+
+    # Manual pairing dialog (no Server URL on Krotri)
+    tap_text "Enter code manually"
+    wait_for_text "Pairing Token or PIN" 15
+    if [ "$brand" = "krotri" ]; then
+        assert_absent_text "Server URL"
+    fi
+    sleep 1
+    screencap_to "$dir" "02-manual-code"
+    adb_s shell input keyevent KEYCODE_BACK
+    wait_for_text "Try demo" 15
+
+    # Demo mode: Vault + simulated Push MFA sign-in request
+    tap_text "Try demo"
+    sleep 1
+    screencap_to "$dir" "03-vault"
+
+    # Demo sign-in request fires 3–4 s after entering demo mode; wait for it to render, then
+    # dismiss the auto-shown keypad so both the full request card and bottom nav stay visible.
+    sleep 5
+    hide_keyboard
+    screencap_to "$dir" "04-signin-request"
+
+    # Settings tab + Theme picker + About dialog + Lock screen
+    open_settings_from_vault
+    sleep 1
+    screencap_to "$dir" "05-settings"
+
+    tap_text "Theme"
+    wait_for_text "$expected_theme" 15
+    sleep 1
+    screencap_to "$dir" "06-theme-picker"
+    adb_s shell input keyevent KEYCODE_BACK
+    wait_for_text "Appearance" 15
+
+    if ! tap_text "About $app_brand"; then
+        local w h _dpi
+        read -r w h _dpi < <(current_geometry)
+        adb_s shell input swipe $((w / 2)) $((h * 3 / 4)) $((w / 2)) $((h / 4)) 250
+        sleep 1
+        tap_text "About $app_brand"
+    fi
+    wait_for_text "MIT" 15
+    sleep 1
+    screencap_to "$dir" "07-about"
+    adb_s shell input keyevent KEYCODE_BACK
+    wait_for_text "Appearance" 15
+
+    tap_text "Lock"
+    wait_for_text "Unlock" 15
+    sleep 1
+    screencap_to "$dir" "08-lock"
+}
 
 adb_s shell settings put global window_animation_scale 0
 adb_s shell settings put global transition_animation_scale 0
@@ -107,37 +269,83 @@ done
 
 adb_s install -r "$apk" >/dev/null
 
-# Light mode screenshots (default brand theme: Heather Light on Play, Busnes Light on Ky)
-adb_s shell cmd uimode night no
-adb_s shell pm clear "$pkg" >/dev/null
-adb_s shell am start -W -n "$pkg/.MainActivity" >/dev/null
-wait_for_text "$operator_line" 30
-sleep 1
-screencap_to "01-pair-light"
+profiles=(phone-light phone-dark tablet-light tablet-dark)
 
-tap_text "Try demo"
-sleep 1
-screencap_to "02-codes-light"
+for p in "${profiles[@]}"; do
+    capture_profile "${p%-*}" "${p#*-}"
+done
 
-# Demo sign-in request fires ~3 s after entering demo mode.
-sleep 3
-screencap_to "03-sign-in-request-light"
+python3 -I - "$out" "$app_brand" "${profiles[@]}" <<'PY'
+import html, os, sys
 
-# Tap the rightmost Settings destination in the 3-item bottom navigation bar.
-adb_s shell input tap "$settings_x" "$settings_y"
-sleep 1
-screencap_to "04-settings-light"
+out_dir = sys.argv[1]
+app_brand = sys.argv[2]
+profiles = sys.argv[3:]
+screens = [
+    ("01-signin", "Sign-in & legal footer"),
+    ("02-manual-code", "Enter code manually"),
+    ("03-vault", "Vault (Try demo)"),
+    ("04-signin-request", "Sign-in request card"),
+    ("05-settings", "Settings"),
+    ("06-theme-picker", "Theme picker"),
+    ("07-about", "About"),
+    ("08-lock", "Lock screen"),
+]
 
-# Dark mode screenshots (Heather Dark on Play, Busnes Dark on Ky)
-adb_s shell cmd uimode night yes
-adb_s shell pm clear "$pkg" >/dev/null
-adb_s shell am start -W -n "$pkg/.MainActivity" >/dev/null
-wait_for_text "$operator_line" 30
-sleep 1
-screencap_to "05-pair-dark"
+rows_html = []
+md_lines = [
+    f"### {app_brand} screen gallery",
+    "",
+    "| Screen | " + " | ".join(profiles) + " |",
+    "| --- | " + " | ".join(["---"] * len(profiles)) + " |",
+]
 
-tap_text "Try demo"
-sleep 1
-screencap_to "06-codes-dark"
+for slug, label in screens:
+    cells = []
+    md_cells = []
+    for prof in profiles:
+        rel = f"{prof}/{slug}.png"
+        full = os.path.join(out_dir, rel)
+        if not os.path.isfile(full) or os.path.getsize(full) == 0:
+            raise SystemExit(f"Missing screenshot: {full}")
+        cells.append(
+            f'<td><a href="{html.escape(rel)}"><img src="{html.escape(rel)}" alt="{html.escape(label)} ({html.escape(prof)})" loading="lazy"></a></td>'
+        )
+        md_cells.append(f"`{rel}`")
+    rows_html.append(f"<tr><th>{html.escape(label)}</th>" + "".join(cells) + "</tr>")
+    md_lines.append(f"| {label} | " + " | ".join(md_cells) + " |")
 
-ls -1 "$out"
+header_cells = "".join(f"<th>{html.escape(p)}</th>" for p in profiles)
+page = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{html.escape(app_brand)} Screen Gallery</title>
+<style>
+  body {{ font-family: system-ui, -apple-system, sans-serif; margin: 24px; background: #141418; color: #f4f4f6; }}
+  h1 {{ font-size: 22px; margin-bottom: 16px; }}
+  table {{ border-collapse: collapse; width: 100%; }}
+  th, td {{ border: 1px solid #2e2e38; padding: 10px; vertical-align: top; text-align: left; }}
+  th {{ background: #1e1e26; }}
+  img {{ max-width: 280px; max-height: 460px; height: auto; display: block; border-radius: 8px; }}
+</style>
+</head>
+<body>
+<h1>{html.escape(app_brand)} Screen Gallery</h1>
+<table>
+<thead><tr><th>Screen</th>{header_cells}</tr></thead>
+<tbody>
+{"".join(rows_html)}
+</tbody>
+</table>
+</body>
+</html>
+"""
+
+with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
+    f.write(page)
+with open(os.path.join(out_dir, "gallery-summary.md"), "w", encoding="utf-8") as f:
+    f.write("\n".join(md_lines) + "\n")
+PY
+
+find "$out" -maxdepth 2 \( -name '*.png' -o -name 'index.html' \) | sort

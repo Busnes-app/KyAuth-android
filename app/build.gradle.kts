@@ -86,6 +86,8 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: Strin
     // Krotri builds pair only with Krotri Account and link its legal pages; Ky builds ask for a server.
     val krotri = profile == "krotri"
     buildConfigField("String", "IDENTITY_SERVER", if (krotri) "\"https://id.krotri.app\"" else "\"\"")
+    buildConfigField("String", "REVIEW_PAIR_URL", if (krotri) "\"https://id.demo.krotri.app/review/pair\"" else "\"\"")
+    buildConfigField("String", "REVIEW_ORIGIN", if (krotri) "\"https://id.demo.krotri.app\"" else "\"\"")
     buildConfigField("String", "EULA_URL", if (krotri) "\"https://krotri.com/eula.html\"" else "\"\"")
     buildConfigField("String", "PRIVACY_URL", if (krotri) "\"https://krotri.com/privacy.html\"" else "\"\"")
     // Under the phone icon: launcherLabel (Auth on Play/Krotri, KyAuth on Ky). Accounts list shows identity_name.
