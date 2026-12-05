@@ -43,11 +43,16 @@ KyAuth open. Both are inside every boundary here. Server-side issues belong to
 ## Trust boundaries
 
 1. **KyAuth → KyIdentity.** One HTTP client, `pairing/ServerHttp.kt`, carries every request. The
-   pairing, MFA response, push refresh, device revoke and token clients all call it, and nothing
-   else opens a connection. It follows no redirects, caps a response at 64 KiB, and gives up after
-   10 s to connect or read and 30 s overall. Release builds refuse any server or registration URL
-   that is not `https`, and the registration URL must have the pairing server's origin
-   (`pairing/PairingEndpoint.kt`).
+   pairing, review-code exchange, MFA response, push refresh, device revoke and token clients all
+   call it, and nothing else opens a connection. It follows no redirects, caps a response at 64 KiB,
+   and gives up after 10 s to connect or read and 30 s overall. Release builds refuse any server or
+   registration URL that is not `https`, and the registration URL must have the pairing server's origin
+   (`pairing/PairingEndpoint.kt`). In Krotri (`play`) builds only, `pairing/ReviewPairing.kt` routes
+   `KR-` store-review codes (100+ bits of Crockford base32) exclusively to the compiled-in
+   `https://id.demo.krotri.app/review/pair`, rejects malformed `KR-` codes locally so they never
+   reach production, refuses normal codes targeting the demo origin, and validates that both the
+   response `origin` and the parsed `QrPairing` `serverUrl`/`registrationUrl` match
+   `https://id.demo.krotri.app` before normal pairing runs.
    `pairing/ServerTls.kt` retains native socket-aware trust and hostname checks, then
    inspects the complete evaluated chain, including its anchor, for actual RSA-2048
    or EC-256 minimum keys. Unknown keys or an unavailable verified chain fail closed.

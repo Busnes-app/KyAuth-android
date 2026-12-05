@@ -50,7 +50,39 @@ object PairingEndpoint {
         return registration
     }
 
-    private fun sameOrigin(a: URI, b: URI): Boolean =
+    /** Requires [candidate] to be a bare HTTPS URL with the exact same origin as [expectedOrigin]. */
+    internal fun requireExactOrigin(candidate: String, expectedOrigin: String, label: String = "Server URL"): String {
+        val expected = URI(expectedOrigin.trim())
+        require(
+            expected.scheme.equals("https", ignoreCase = true) &&
+                expected.host != null &&
+                expected.userInfo == null &&
+                expected.query == null &&
+                expected.fragment == null,
+        ) {
+            "Invalid expected origin"
+        }
+        val actual = URI(candidate.trim())
+        require(
+            actual.scheme.equals("https", ignoreCase = true) &&
+                actual.host != null &&
+                actual.userInfo == null &&
+                actual.query == null &&
+                actual.fragment == null,
+        ) {
+            "$label must use HTTPS without credentials or query parameters"
+        }
+        val path = actual.path.orEmpty()
+        require(path.isEmpty() || path == "/") {
+            "$label must not include a path"
+        }
+        require(sameOrigin(actual, expected)) {
+            "$label must match $expectedOrigin"
+        }
+        return candidate.trim().trimEnd('/')
+    }
+
+    internal fun sameOrigin(a: URI, b: URI): Boolean =
         a.scheme.equals(b.scheme, ignoreCase = true) &&
             a.host.equals(b.host, ignoreCase = true) &&
             effectivePort(a) == effectivePort(b)

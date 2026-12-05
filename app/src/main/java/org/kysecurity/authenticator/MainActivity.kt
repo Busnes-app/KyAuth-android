@@ -58,11 +58,14 @@ import org.kysecurity.authenticator.pairing.AttestationChallenge
 import org.kysecurity.authenticator.pairing.NEEDS_USER_ID
 import org.kysecurity.authenticator.pairing.attestationSummary
 import org.kysecurity.authenticator.pairing.DeviceSigningKey
+import org.kysecurity.authenticator.pairing.ManualPairingRoute
+import org.kysecurity.authenticator.pairing.ManualPairingRouter
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingClient
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.pairing.QrPairing
 import org.kysecurity.authenticator.pairing.QrPairingParser
+import org.kysecurity.authenticator.pairing.ReviewPairingClient
 import org.kysecurity.authenticator.signon.KyIdentityAccount
 import org.kysecurity.authenticator.signon.PendingAddAccount
 import org.kysecurity.authenticator.pairing.ChannelPush
@@ -95,6 +98,7 @@ import kotlin.math.min
 
 private const val STATE_ACTIVE_TAB = "active_tab"
 private const val STATE_DEMO = "demo"
+private const val STATE_DEMO_LOCKED = "demo_locked"
 private const val STATE_PAIRING_REQUESTED = "pairing_requested"
 /** In `app_lock` prefs: the user chose "Use KyAuth without KyIdentity". A wipe clears it with the rest. */
 private const val PREF_LOCAL_USE = "local_use"
@@ -114,6 +118,7 @@ class MainActivity : AppCompatActivity() {
     private var activeTab = Tab.VAULT
     // Never written to storage; the demo reads and writes no stored state.
     private var demo = false
+    private var demoLocked = false
     /** "Pair with KyIdentity" from an unpaired vault: show enrolment until paired or the user goes back. */
     private var pairingRequested = false
     private var nextDemoPushAt = 0L
@@ -147,11 +152,11 @@ class MainActivity : AppCompatActivity() {
                 lockSensitiveState()
                 renderContent()
             }
-            if (!isVaultLoading && (AppLockManager.isUnlocked() || demo) && activeTab == Tab.VAULT) {
+            if (!isVaultLoading && (AppLockManager.isUnlocked() || (demo && !demoLocked)) && activeTab == Tab.VAULT) {
                 updateTotpViews()
             }
             updateRequestCountdown()
-            simulateDemoPush()
+            if (!demoLocked) simulateDemoPush()
             handler.postDelayed(this, 1000)
         }
     }
@@ -233,6 +238,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         activeTab = Tab.restore(savedInstanceState?.getString(STATE_ACTIVE_TAB))
         demo = savedInstanceState?.getBoolean(STATE_DEMO) ?: false
+        demoLocked = savedInstanceState?.getBoolean(STATE_DEMO_LOCKED) ?: false
         pairingRequested = savedInstanceState?.getBoolean(STATE_PAIRING_REQUESTED) ?: false
         // Transparent bars over the root's background; setRootContentView picks icon contrast.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
@@ -335,6 +341,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_ACTIVE_TAB, activeTab.name)
         outState.putBoolean(STATE_DEMO, demo)
+        outState.putBoolean(STATE_DEMO_LOCKED, demoLocked)
         outState.putBoolean(STATE_PAIRING_REQUESTED, pairingRequested)
         super.onSaveInstanceState(outState)
     }
@@ -349,8 +356,10 @@ class MainActivity : AppCompatActivity() {
 
         val account = store.account()
         demo = DemoMode.active(demo, account)
+        if (!demo) demoLocked = false
         val enrolling = !demo && !showsVault()
         when {
+            demo && demoLocked -> renderLockScreen(root, DemoMode.account)
             demo -> {
                 if (totpEntries.isEmpty()) totpEntries = DemoMode.entries().toMutableList()
                 renderDashboard(root, DemoMode.account)
@@ -403,9 +412,22 @@ class MainActivity : AppCompatActivity() {
     private fun renderEnrollmentView(root: LinearLayout) {
         root.gravity = Gravity.CENTER_HORIZONTAL
 
-        root.addView(brand(BuildConfig.BRAND_NAME))
-        root.addView(title("Connect your account"))
-        root.addView(message("Scan the 90-second QR code from ${BuildConfig.IDENTITY_NAME}. The pairing credential is used once and never stored."))
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
+        column.addView(brand(BuildConfig.BRAND_NAME))
+        column.addView(title("Connect your account"))
+        column.addView(message("Scan the 90-second QR code from ${BuildConfig.IDENTITY_NAME}. The pairing credential is used once and never stored."))
 
         // Rendered from shared state: a pairing started in a window rotated away still shows here.
         val pairing = pairingInProgress.get()
@@ -429,6 +451,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val btnManual = secondaryButton("Enter code manually").apply {
+            isEnabled = !pairing
             setOnClickListener { showManualPairingDialog() }
         }
 
@@ -440,14 +463,23 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { startDemo() }
         }
 
-        root.addView(btnScan, fullWidthParams())
-        root.addView(btnManual, fullWidthParams(top = 10))
+        column.addView(btnScan, centeredWidthParams(maxWidthDp = 480))
+        column.addView(btnManual, centeredWidthParams(top = 10, maxWidthDp = 480))
         if (store.account() == null) {
-            if (addAccountResponse == null) root.addView(btnLocal, fullWidthParams(top = 10)) // an app asked for a pairing
-            root.addView(btnDemo, fullWidthParams(top = 10))
+            if (addAccountResponse == null) column.addView(btnLocal, centeredWidthParams(top = 10, maxWidthDp = 480)) // an app asked for a pairing
+            column.addView(btnDemo, centeredWidthParams(top = 10, maxWidthDp = 480))
         }
-        root.addView(progress)
-        root.addView(error)
+        column.addView(progress)
+        column.addView(error, centeredWidthParams(maxWidthDp = 480))
+
+        scroll.addView(
+            column,
+            FrameLayout.LayoutParams(
+                if (isCompactWidth()) FrameLayout.LayoutParams.MATCH_PARENT else dp(cappedContentWidthDp(560)),
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL },
+        )
+        root.addView(scroll)
     }
 
     private fun showPairingConfirmation(pairing: QrPairing) {
@@ -558,22 +590,47 @@ class MainActivity : AppCompatActivity() {
             .setView(container)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Pair") { _, _ ->
-                val serverUrl = BuildConfig.IDENTITY_SERVER.ifEmpty { serverInput.text.toString().trim() }
-                val tokenOrPin = tokenInput.text.toString().trim()
-                val userId = userInput.text.toString().trim().ifBlank { null }
-                if (serverUrl.isBlank() || tokenOrPin.isBlank()) {
-                    showPairingError(getString(if (BuildConfig.IDENTITY_SERVER.isEmpty()) R.string.manual_pairing_required else R.string.manual_pairing_token_required))
-                    return@setPositiveButton
+                val missingMessage = getString(
+                    if (BuildConfig.IDENTITY_SERVER.isEmpty()) R.string.manual_pairing_required else R.string.manual_pairing_token_required,
+                )
+                when (
+                    val route = ManualPairingRouter.route(
+                        rawServerUrl = serverInput.text.toString(),
+                        rawCode = tokenInput.text.toString(),
+                        rawUserId = userInput.text.toString(),
+                        missingRequiredMessage = missingMessage,
+                    )
+                ) {
+                    is ManualPairingRoute.Rejected -> showPairingError(route.message)
+                    is ManualPairingRoute.Normal -> showPairingConfirmation(route.pairing)
+                    is ManualPairingRoute.Review -> exchangeReviewCode(route)
                 }
-
-                val pairing = if (tokenOrPin.length == 6 && tokenOrPin.all { it.isDigit() } && userId != null) {
-                    QrPairing(serverUrl = serverUrl, pinCode = tokenOrPin, userId = userId)
-                } else {
-                    QrPairing(serverUrl = serverUrl, pairingToken = tokenOrPin, userId = userId)
-                }
-                showPairingConfirmation(pairing)
             }
             .showKyDialog()
+    }
+
+    private fun exchangeReviewCode(route: ManualPairingRoute.Review) {
+        if (!pairingInProgress.compareAndSet(false, true)) {
+            showPairingError(ACCOUNT_BUSY)
+            return
+        }
+        pairingError = null
+        renderContent()
+        Thread {
+            val result = runCatching { ReviewPairingClient().exchange(route) }
+            runOnUiThread {
+                with(this@MainActivity.takeUnless { it.isFinishing || it.isDestroyed } ?: currentWindow() ?: this@MainActivity) {
+                    pairingInProgress.set(false)
+                    val shown = !isFinishing && !isDestroyed
+                    result.onSuccess { pairing ->
+                        renderContent()
+                        if (shown) showPairingConfirmation(pairing)
+                    }.onFailure {
+                        showPairingError(it.message ?: "Pairing failed")
+                    }
+                }
+            }
+        }.start()
     }
 
     // ==========================================
@@ -587,8 +644,15 @@ class MainActivity : AppCompatActivity() {
         // The request is signed by the device key, never the vault key, so it needs no unlock.
         if (account != null && renderPendingChallenge(root, account)) {
             root.addView(secondaryButton(getString(R.string.unlock_biometrics)).apply {
-                setOnClickListener { unlockWithPrompt() }
-            }, fullWidthParams(top = 8))
+                setOnClickListener {
+                    if (demo) {
+                        demoLocked = false
+                        renderContent()
+                    } else {
+                        unlockWithPrompt()
+                    }
+                }
+            }, centeredWidthParams(top = 8, maxWidthDp = 480))
             return
         }
         root.addView(TextView(this).apply {
@@ -615,32 +679,41 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(10), dp(16), dp(24))
         })
 
-        fun lockActionParams(top: Int = 0) = fullWidthParams(top).apply {
-            marginStart = dp(12)
-            marginEnd = dp(12)
+        fun lockActionParams(top: Int = 0) = centeredWidthParams(top = top, maxWidthDp = 480).apply {
+            if (isCompactWidth()) {
+                marginStart = dp(12)
+                marginEnd = dp(12)
+            }
         }
 
         val error = statusMessage(Status.DANGER)
-        val failureState = AppLockManager.getFailureState(this)
-        val nowSec = System.currentTimeMillis() / 1000
-        val retryWaitSec = PinFailurePolicy.secondsUntilRetry(failureState, nowSec)
+        if (!demo) {
+            val failureState = AppLockManager.getFailureState(this)
+            val nowSec = System.currentTimeMillis() / 1000
+            val retryWaitSec = PinFailurePolicy.secondsUntilRetry(failureState, nowSec)
 
-        if (retryWaitSec > 0) {
-            error.text = getString(R.string.pin_retry_wait, retryWaitSec)
-        } else if (failureState.failedAttempts > 0) {
-            val remaining = PinFailurePolicy.attemptsRemaining(failureState)
-            error.text = getString(R.string.pin_attempts_remaining, remaining)
+            if (retryWaitSec > 0) {
+                error.text = getString(R.string.pin_retry_wait, retryWaitSec)
+            } else if (failureState.failedAttempts > 0) {
+                val remaining = PinFailurePolicy.attemptsRemaining(failureState)
+                error.text = getString(R.string.pin_attempts_remaining, remaining)
+            }
         }
 
         val btnBiometric = primaryButton(getString(R.string.unlock_biometrics)).apply {
             minHeight = dp(56)
             setOnClickListener {
-                unlockWithPrompt(onError = { error.text = it })
+                if (demo) {
+                    demoLocked = false
+                    renderContent()
+                } else {
+                    unlockWithPrompt(onError = { error.text = it })
+                }
             }
         }
         root.addView(btnBiometric, lockActionParams())
 
-        if (AppLockManager.isPinEnabled(this) && AppLockManager.hasPinSet(this)) {
+        if (!demo && AppLockManager.isPinEnabled(this) && AppLockManager.hasPinSet(this)) {
             val pinInput = EditText(this).apply {
                 hint = "Enter PIN"
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -663,14 +736,20 @@ class MainActivity : AppCompatActivity() {
             root.addView(btnPin, lockActionParams(top = 10))
         }
 
-        root.addView(error.apply { gravity = Gravity.CENTER }, fullWidthParams(top = 8))
+        root.addView(error.apply { gravity = Gravity.CENTER }, centeredWidthParams(top = 8, maxWidthDp = 480))
         root.addView(secondaryButton("About ${BuildConfig.BRAND_NAME}").apply {
             setOnClickListener { showAboutDialog(this@MainActivity) }
         }, lockActionParams(top = 8))
-        root.addView(ghostButton(branded(R.string.reset_kyauth)).apply {
-            setTextColor(ThemeManager.color(context, R.color.ky_danger))
-            setOnClickListener { confirmReset() }
-        }, lockActionParams(top = 8))
+        if (demo) {
+            root.addView(ghostButton(getString(R.string.demo_exit)).apply {
+                setOnClickListener { exitDemo() }
+            }, lockActionParams(top = 8))
+        } else {
+            root.addView(ghostButton(branded(R.string.reset_kyauth)).apply {
+                setTextColor(ThemeManager.color(context, R.color.ky_danger))
+                setOnClickListener { confirmReset() }
+            }, lockActionParams(top = 8))
+        }
     }
 
     /** The way out of a vault that can no longer open. Five wrong PINs already allow the same wipe. */
@@ -1364,6 +1443,7 @@ class MainActivity : AppCompatActivity() {
         lockSensitiveState()
         pendingChallenge = null
         demo = true
+        demoLocked = false
         activeTab = Tab.VAULT
         nextDemoPushAt = android.os.SystemClock.elapsedRealtime() + 3_000
         renderContent()
@@ -1371,6 +1451,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun exitDemo() {
         demo = false
+        demoLocked = false
         pendingChallenge = null
         lockSensitiveState()
         renderContent()
@@ -2186,8 +2267,14 @@ class MainActivity : AppCompatActivity() {
 
         addView(destination(getString(R.string.tab_totp), R.drawable.ic_nav_vault, Tab.VAULT))
         addView(item(getString(R.string.tab_lock), R.drawable.ic_nav_padlock, active = false) {
-            lockSensitiveState()
-            renderContent()
+            if (demo) {
+                demoLocked = true
+                pendingChallenge = null
+                renderContent()
+            } else {
+                lockSensitiveState()
+                renderContent()
+            }
         }.apply { contentDescription = "Lock ${BuildConfig.BRAND_NAME}" })
         addView(destination(getString(R.string.tab_settings), R.drawable.ic_nav_settings, Tab.SETTINGS))
     }

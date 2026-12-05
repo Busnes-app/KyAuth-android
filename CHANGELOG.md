@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Krotri (Play) builds accept `KR-` store-review codes in **Enter code manually** (exchanged only
+  against the compiled-in demo review endpoint and verified against the demo origin), let **Try
+  demo** reach the lock screen as well as Vault and Settings, and capture a phone/tablet light/dark
+  screen gallery in CI. F-Droid and GitHub builds are unchanged.
+
 - Krotri (Play) builds show the Krotri Auth mark inside the app (the sign-in hero), matching
   the Krotri launcher icon. F-Droid and GitHub builds keep the Ky mark.
 
