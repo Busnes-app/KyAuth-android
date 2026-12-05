@@ -137,7 +137,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Publish screen gallery summary
-        if: always() && steps.screenshots.outcome == 'success'
+        if: success() && steps.screenshots.outcome == 'success'
         env:
           ARTIFACT_URL: ${{ steps.screenshots.outputs.artifact-url }}
           CHANNEL: ${{ matrix.channel }}

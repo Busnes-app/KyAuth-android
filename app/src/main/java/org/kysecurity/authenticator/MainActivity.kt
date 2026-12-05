@@ -183,6 +183,9 @@ class MainActivity : AppCompatActivity() {
         /** The last pairing failure, for the window that shows enrolment: a pairing can outlive the window that started it. */
         private var pairingError: String? = null
 
+        /** A completed review-code exchange awaiting confirmation if the starting window was recreated meanwhile. */
+        private var pendingReviewPairing: QrPairing? = null
+
         /** Every created window, UI thread only. A lock anywhere clears what each one shows. */
         private val windows = mutableSetOf<MainActivity>()
         private val mainHandler = Handler(Looper.getMainLooper())
@@ -449,6 +452,10 @@ class MainActivity : AppCompatActivity() {
                 .onSuccess { showPairingConfirmation(it) }
                 .onFailure { if (scanned.isSuccess) error.text = it.message ?: "Invalid ${BuildConfig.IDENTITY_NAME} QR code" }
         }
+        pendingReviewPairing?.let { reviewPairing ->
+            pendingReviewPairing = null
+            showPairingConfirmation(reviewPairing)
+        }
 
         val btnManual = secondaryButton("Enter code manually").apply {
             isEnabled = !pairing
@@ -615,19 +622,21 @@ class MainActivity : AppCompatActivity() {
             return
         }
         pairingError = null
+        pendingReviewPairing = null
         renderContent()
         Thread {
             val result = runCatching { ReviewPairingClient().exchange(route) }
-            runOnUiThread {
-                with(this@MainActivity.takeUnless { it.isFinishing || it.isDestroyed } ?: currentWindow() ?: this@MainActivity) {
-                    pairingInProgress.set(false)
-                    val shown = !isFinishing && !isDestroyed
-                    result.onSuccess { pairing ->
-                        renderContent()
-                        if (shown) showPairingConfirmation(pairing)
-                    }.onFailure {
-                        showPairingError(it.message ?: "Pairing failed")
+            mainHandler.post {
+                pairingInProgress.set(false)
+                val target = this@MainActivity.takeUnless { it.isFinishing || it.isDestroyed } ?: currentWindow()
+                result.onSuccess { pairing ->
+                    pendingReviewPairing = pairing
+                    if (target != null && target.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                        target.renderContent()
                     }
+                }.onFailure {
+                    pairingError = it.message ?: "Pairing failed"
+                    target?.takeUnless { it.isFinishing || it.isDestroyed }?.renderContent()
                 }
             }
         }.start()
@@ -1442,6 +1451,7 @@ class MainActivity : AppCompatActivity() {
     private fun startDemo() {
         lockSensitiveState()
         pendingChallenge = null
+        pendingReviewPairing = null
         demo = true
         demoLocked = false
         activeTab = Tab.VAULT
@@ -2459,6 +2469,7 @@ class MainActivity : AppCompatActivity() {
     private fun clearPairing() {
         store.accounts().forEach { forgetPairing(it.id) }
         clearPendingChallenge()
+        pendingReviewPairing = null
         runCatching { KyIdentityAccount.remove(this) }
         lockSensitiveState()
         renderContent()

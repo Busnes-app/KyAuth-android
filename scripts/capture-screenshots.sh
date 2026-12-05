@@ -142,18 +142,27 @@ else:
     nav_w_px = w - 2 * edge_px
     nav_left = edge_px
 settings_x = nav_left + (nav_w_px * 5) // 6
-# Try two Y offsets (3-button vs gesture nav bar)
-y1 = h - (62 * dpi // 160)
-y2 = h - (92 * dpi // 160)
-print(settings_x, y1, y2)
+# Cover gesture nav (~74dp), 3-button nav (~96dp), and compact nav (~56dp)
+y1 = h - (74 * dpi // 160)
+y2 = h - (96 * dpi // 160)
+y3 = h - (56 * dpi // 160)
+print(settings_x, y1, y2, y3)
 ' "$w" "$h" "$dpi"
 }
 
+hide_keyboard() {
+    if adb_s shell dumpsys input_method | tr -d '\r' | grep -q "mInputShown=true"; then
+        adb_s shell input keyevent KEYCODE_BACK
+        sleep 1
+    fi
+}
+
 open_settings_from_vault() {
-    local w h dpi sx y1 y2
+    hide_keyboard
+    local w h dpi sx y1 y2 y3
     read -r w h dpi < <(current_geometry)
-    read -r sx y1 y2 < <(settings_tap_coords "$w" "$h" "$dpi")
-    for y in "$y1" "$y2"; do
+    read -r sx y1 y2 y3 < <(settings_tap_coords "$w" "$h" "$dpi")
+    for y in "$y1" "$y2" "$y3"; do
         adb_s shell input tap "$sx" "$y"
         if wait_for_text "Appearance" 6; then
             return 0
@@ -210,8 +219,10 @@ capture_profile() {
     sleep 1
     screencap_to "$dir" "03-vault"
 
-    # Demo sign-in request fires ~3 s after entering demo mode.
+    # Demo sign-in request fires ~3 s after entering demo mode; dismiss the auto-shown keypad so
+    # both the full request card and the bottom navigation bar stay visible.
     sleep 3
+    hide_keyboard
     screencap_to "$dir" "04-signin-request"
 
     # Settings tab + Theme picker + About dialog + Lock screen
