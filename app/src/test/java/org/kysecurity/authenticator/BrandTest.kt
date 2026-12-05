@@ -56,7 +56,7 @@ class BrandTest {
             assertEquals("Auth", launcherLabel)
             assertEquals("Krotri Account", BuildConfig.IDENTITY_NAME)
             assertEquals("Krotri Mail", BuildConfig.MAIL_NAME)
-            assertEquals("Krotri is operated by busnes.app\u00a0LLC. Built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
+            assertEquals("Krotri, built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             assertFalse("operatorLine must not claim a trade name", BuildConfig.OPERATOR_LINE.contains("trade name", ignoreCase = true))
             for (value in displayValues) {
                 assertFalse("Play flavor must not show Ky product name in '$value'", kyProductNames.containsMatchIn(value))

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Krotri (Play) builds show "Krotri, built on Ky Technologies." as the operator line in the
+  sign-in footer and About (was "Krotri is operated by busnes.app LLC. Built on Ky Technologies.").
+  Krotri is a registered d/b/a; ky-ui 0.19.1. F-Droid and GitHub builds are unchanged.
+
 - Krotri (Play) builds accept `KR-` store-review codes in **Enter code manually** (exchanged only
   against the compiled-in demo review endpoint and verified against the demo origin), let **Try
   demo** reach the lock screen as well as Vault and Settings, and capture a phone/tablet light/dark
