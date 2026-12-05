@@ -151,18 +151,19 @@ print(settings_x, y1, y2, y3)
 }
 
 hide_keyboard() {
-    if adb_s shell dumpsys input_method | tr -d '\r' | grep -q "mInputShown=true"; then
+    if adb_s shell dumpsys window windows | tr -d '\r' | grep -A 20 'InputMethod}' | grep -qE 'mViewVisibility=0x0|mHasSurface=true' \
+        || adb_s shell dumpsys input_method | tr -d '\r' | grep -qE 'mInputShown=true|mWindowVisible=true|mDecorViewVisible=true'; then
         adb_s shell input keyevent KEYCODE_BACK
         sleep 1
     fi
 }
 
 open_settings_from_vault() {
-    hide_keyboard
     local w h dpi sx y1 y2 y3
     read -r w h dpi < <(current_geometry)
     read -r sx y1 y2 y3 < <(settings_tap_coords "$w" "$h" "$dpi")
     for y in "$y1" "$y2" "$y3"; do
+        hide_keyboard
         adb_s shell input tap "$sx" "$y"
         if wait_for_text "Appearance" 6; then
             return 0
@@ -219,9 +220,9 @@ capture_profile() {
     sleep 1
     screencap_to "$dir" "03-vault"
 
-    # Demo sign-in request fires ~3 s after entering demo mode; dismiss the auto-shown keypad so
-    # both the full request card and the bottom navigation bar stay visible.
-    sleep 3
+    # Demo sign-in request fires 3–4 s after entering demo mode; wait for it to render, then
+    # dismiss the auto-shown keypad so both the full request card and bottom nav stay visible.
+    sleep 5
     hide_keyboard
     screencap_to "$dir" "04-signin-request"
 
@@ -268,11 +269,7 @@ done
 
 adb_s install -r "$apk" >/dev/null
 
-if [ "$brand" = "krotri" ]; then
-    profiles=(phone-light phone-dark tablet-light tablet-dark)
-else
-    profiles=(phone-light phone-dark)
-fi
+profiles=(phone-light phone-dark tablet-light tablet-dark)
 
 for p in "${profiles[@]}"; do
     capture_profile "${p%-*}" "${p#*-}"
