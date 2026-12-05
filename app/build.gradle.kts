@@ -41,7 +41,7 @@ fun loadBrand(fileName: String): Map<String, Any> = groovy.json.JsonSlurper().pa
 
 fun safeBrandText(value: String, label: String): String = value.also {
     // Used verbatim in XML resources and Kotlin source, so refuse anything needing escaping.
-    // U+00A0 keeps "busnes.app LLC" and "Ky Technologies" on one line; it needs no escaping.
+    // U+00A0 keeps "Ky Technologies" on one line; it needs no escaping.
     require(Regex("""[\p{L}\p{N} \u00A0.,\-]+""").matches(it)) { "$label needs escaping: $it" }
 }
 
