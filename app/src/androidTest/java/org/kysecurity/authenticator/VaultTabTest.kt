@@ -278,6 +278,15 @@ class VaultTabTest {
         }
     }
 
+    @Test fun lateClearSparesANewerRequest() {
+        val store = MfaPushChallengeStore(context)
+        store.save(challenge(60_000).copy(challengeId = "newer"))
+        store.clear(PairedAccount.LEGACY_ID, "c1")
+        assertTrue(store.load(PairedAccount.LEGACY_ID)?.challengeId == "newer")
+        store.clear(PairedAccount.LEGACY_ID, "newer")
+        assertNull(store.load(PairedAccount.LEGACY_ID))
+    }
+
     @Test fun pairingChangeClearsTheStoredRequest() {
         MfaPushChallengeStore(context).save(challenge(60_000))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
