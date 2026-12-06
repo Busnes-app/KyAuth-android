@@ -48,7 +48,11 @@ internal data class ThemeSelection(val pairId: String, val mode: ThemeMode)
 internal object Themes {
     const val SOFT_PERCENT = 12
 
-    private fun c(hex: String): Int = java.lang.Long.parseLong(hex.removePrefix("#").let { if (it.length == 6) "ff$it" else it }, 16).toInt()
+    private fun c(hex: String): Int = try {
+        java.lang.Long.parseLong(hex.removePrefix("#").let { if (it.length == 6) "ff$it" else it }, 16).toInt()
+    } catch (e: NumberFormatException) {
+        throw IllegalArgumentException("Invalid theme colour: $hex", e)
+    }
 
     // Shared status defaults per scheme (tokens.css). Danger is a cool crimson, never the accent.
     private const val DANGER_LIGHT = "#a8174e"
