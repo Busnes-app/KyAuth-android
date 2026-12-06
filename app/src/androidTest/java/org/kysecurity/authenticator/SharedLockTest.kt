@@ -189,16 +189,23 @@ class SharedLockTest {
         instrumentation.runOnMainSync { AppLockManager.lock() }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                MfaPushChallengeStore(context).save(challenge(2_500))
+                MfaPushChallengeStore(context).save(challenge(1_500))
                 call(activity, "loadPendingPushChallenge")
                 call(activity, "renderContent")
                 assertTrue(shown(activity).contains("Sign-in request"))
             }
-            Thread.sleep(4_000)
-            scenario.onActivity { activity ->
-                assertFalse(shown(activity).contains("Sign-in request"))
-                assertTrue(shown(activity).contains(activity.getString(R.string.unlock_your_vault)))
+            val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+            var unlockedShown = false
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                scenario.onActivity { activity ->
+                    val texts = shown(activity)
+                    unlockedShown = !texts.contains("Sign-in request") &&
+                        texts.contains(activity.getString(R.string.unlock_your_vault))
+                }
+                if (unlockedShown) break
+                android.os.SystemClock.sleep(100)
             }
+            assertTrue("Expected expired request to return the unlock screen", unlockedShown)
         }
     }
 }
