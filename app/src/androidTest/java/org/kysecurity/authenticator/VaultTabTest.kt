@@ -71,22 +71,11 @@ class VaultTabTest {
         .apply { isAccessible = true }.get(activity) as Set<AlertDialog>).single { it.isShowing }
 
     private fun awaitWindowFocus(scenario: ActivityScenario<MainActivity>) {
-        val start = android.os.SystemClock.elapsedRealtime()
-        val deadline = start + 10_000
-        var nudged = 0
+        val deadline = android.os.SystemClock.elapsedRealtime() + 10_000
         while (true) {
             var focused = false
             scenario.onActivity { focused = it.window.decorView.hasWindowFocus() }
             if (focused) return
-            val elapsed = android.os.SystemClock.elapsedRealtime() - start
-            if ((nudged == 0 && elapsed >= 2_000) || (nudged == 1 && elapsed >= 5_000)) {
-                nudged++
-                scenario.onActivity { it.window.decorView.requestFocus() }
-                val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
-                android.os.ParcelFileDescriptor.AutoCloseInputStream(
-                    ui.executeShellCommand("am start -n ${context.packageName}/.MainActivity --activity-single-top"),
-                ).use { it.readBytes() }
-            }
             check(android.os.SystemClock.elapsedRealtime() < deadline) {
                 val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
                 val owners = android.os.ParcelFileDescriptor.AutoCloseInputStream(
