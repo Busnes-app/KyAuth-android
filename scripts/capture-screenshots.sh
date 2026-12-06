@@ -35,19 +35,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+LAST_XML=""
+
 dump_xml() {
     adb_s shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
-    adb_s exec-out cat /sdcard/window_dump.xml 2>/dev/null || true
+    LAST_XML=$(adb_s exec-out cat /sdcard/window_dump.xml 2>/dev/null || true)
 }
 
 wait_for_text() {
     local needle=$1
     local attempts=${2:-25}
     for _ in $(seq "$attempts"); do
-        if dump_xml | grep -Fq "$needle"; then
+        dump_xml
+        if grep -Fq "$needle" <<<"$LAST_XML"; then
             return 0
         fi
-        sleep 1
+        sleep 0.4
     done
     echo "Timed out waiting for text: $needle" >&2
     return 1
@@ -55,17 +58,18 @@ wait_for_text() {
 
 assert_absent_text() {
     local needle=$1
-    if dump_xml | grep -Fq "$needle"; then
+    if [ -z "$LAST_XML" ]; then
+        dump_xml
+    fi
+    if grep -Fq "$needle" <<<"$LAST_XML"; then
         echo "Unexpected text present on screen: $needle" >&2
         return 1
     fi
 }
 
-tap_text() {
+find_node_coords() {
     local needle=$1
-    local coords=""
-    for _ in $(seq 20); do
-        coords=$(dump_xml | python3 -I -c '
+    python3 -I -c '
 import re, sys, xml.etree.ElementTree as ET
 needle = sys.argv[1]
 raw = sys.stdin.read()
@@ -94,13 +98,31 @@ for node in root.iter("node"):
 hit = exact or partial
 if hit:
     print(hit[0], hit[1])
-' "$needle")
+' "$needle" <<<"$LAST_XML"
+}
+
+tap_text() {
+    local needle=$1
+    local coords=""
+    if [ -n "$LAST_XML" ]; then
+        coords=$(find_node_coords "$needle")
         if [ -n "$coords" ]; then
+            LAST_XML=""
             # shellcheck disable=SC2086 # two integers
             adb_s shell input tap $coords
             return 0
         fi
-        sleep 1
+    fi
+    for _ in $(seq 20); do
+        dump_xml
+        coords=$(find_node_coords "$needle")
+        if [ -n "$coords" ]; then
+            LAST_XML=""
+            # shellcheck disable=SC2086 # two integers
+            adb_s shell input tap $coords
+            return 0
+        fi
+        sleep 0.4
     done
     echo "Could not find UI node matching: $needle" >&2
     return 1
@@ -192,16 +214,16 @@ capture_profile() {
     else
         adb_s shell cmd uimode night no
     fi
-    sleep 1
+    sleep 0.3
 
+    LAST_XML=""
     adb_s shell pm clear "$pkg" >/dev/null
     adb_s shell am start -W -n "$pkg/.MainActivity" >/dev/null
     wait_for_text "$operator_line" 30
     if [ "$brand" = "krotri" ]; then
-        wait_for_text "EULA" 10
-        wait_for_text "Privacy Policy" 10
+        grep -Fq "EULA" <<<"$LAST_XML" || wait_for_text "EULA" 10
+        grep -Fq "Privacy Policy" <<<"$LAST_XML" || wait_for_text "Privacy Policy" 10
     fi
-    sleep 1
     screencap_to "$dir" "01-signin"
 
     # Manual pairing dialog (no Server URL on Krotri)
@@ -210,50 +232,49 @@ capture_profile() {
     if [ "$brand" = "krotri" ]; then
         assert_absent_text "Server URL"
     fi
-    sleep 1
     screencap_to "$dir" "02-manual-code"
+    LAST_XML=""
     adb_s shell input keyevent KEYCODE_BACK
     wait_for_text "Try demo" 15
 
     # Demo mode: Vault + simulated Push MFA sign-in request
     tap_text "Try demo"
-    sleep 1
+    sleep 0.6
     screencap_to "$dir" "03-vault"
 
     # Demo sign-in request fires 3–4 s after entering demo mode; wait for it to render, then
     # dismiss the auto-shown keypad so both the full request card and bottom nav stay visible.
-    sleep 5
+    sleep 4
     hide_keyboard
     screencap_to "$dir" "04-signin-request"
 
     # Settings tab + Theme picker + About dialog + Lock screen
     open_settings_from_vault
-    sleep 1
     screencap_to "$dir" "05-settings"
 
     tap_text "Theme"
     wait_for_text "$expected_theme" 15
-    sleep 1
     screencap_to "$dir" "06-theme-picker"
+    LAST_XML=""
     adb_s shell input keyevent KEYCODE_BACK
     wait_for_text "Appearance" 15
 
     if ! tap_text "About $app_brand"; then
         local w h _dpi
         read -r w h _dpi < <(current_geometry)
+        LAST_XML=""
         adb_s shell input swipe $((w / 2)) $((h * 3 / 4)) $((w / 2)) $((h / 4)) 250
-        sleep 1
+        sleep 0.3
         tap_text "About $app_brand"
     fi
     wait_for_text "MIT" 15
-    sleep 1
     screencap_to "$dir" "07-about"
+    LAST_XML=""
     adb_s shell input keyevent KEYCODE_BACK
     wait_for_text "Appearance" 15
 
     tap_text "Lock"
     wait_for_text "Unlock" 15
-    sleep 1
     screencap_to "$dir" "08-lock"
 }
 

@@ -92,6 +92,7 @@ class VaultTabTest {
     }
 
     @Test fun weakLegacyEntryStaysVisibleUncopyableAndEditableWithoutChangingItsSecret() {
+        showOverKeyguard.awaitNoEmptyActivity()
         val file = File(context.filesDir, "totp_vault.bin")
         val before = if (file.exists()) file.readBytes() else null
         val key = ByteArray(32) { 9 }
@@ -224,20 +225,25 @@ class VaultTabTest {
     @Test fun requestCountsDownToExpiredAndDisablesApprove() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                // Start the short expiry after startup; a slow emulator can take longer than 2.5 s to launch.
-                MfaPushChallengeStore(context).save(challenge(2_500))
+                // Start the short expiry after startup; a slow emulator can take longer than 1.5 s to launch.
+                MfaPushChallengeStore(context).save(challenge(1_500))
                 for (method in listOf("loadPendingPushChallenge", "renderContent")) {
                     MainActivity::class.java.getDeclaredMethod(method).apply { isAccessible = true }.invoke(activity)
                 }
                 assertTrue(texts(activity.window.decorView).any { it.startsWith("Expires in 0:0") })
                 assertTrue(approveButton(activity.window.decorView)!!.isEnabled)
             }
-            Thread.sleep(4_000)
-            scenario.onActivity { activity ->
-                val shown = texts(activity.window.decorView)
-                assertTrue(shown.contains("Expired"))
-                assertFalse(approveButton(activity.window.decorView)!!.isEnabled)
+            val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+            var expired = false
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                scenario.onActivity { activity ->
+                    expired = texts(activity.window.decorView).contains("Expired") &&
+                        approveButton(activity.window.decorView)?.isEnabled == false
+                }
+                if (expired) break
+                android.os.SystemClock.sleep(100)
             }
+            assertTrue("Expected request to count down to Expired and disable Approve", expired)
         }
     }
 

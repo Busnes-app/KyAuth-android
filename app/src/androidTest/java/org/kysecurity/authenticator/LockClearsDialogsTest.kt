@@ -1,13 +1,10 @@
 package org.kysecurity.authenticator
 
 import android.content.Context
-import android.content.Intent
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
-import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -25,9 +22,6 @@ import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.security.AppLockManager
 
-private const val EMPTY_ACTIVITY =
-    "org.kysecurity.authenticator.test/androidx.test.core.app.InstrumentationActivityInvoker\$EmptyActivity"
-
 /** Fake unlocked state; does not simulate biometric authentication. */
 @RunWith(AndroidJUnit4::class)
 class LockClearsDialogsTest {
@@ -36,7 +30,7 @@ class LockClearsDialogsTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Before fun setup() {
-        finishEmptyActivity()
+        showOverKeyguard.awaitNoEmptyActivity()
         PairingStore(context).save(PairedAccount("https://example.test", "fixture-device", "Fixture"))
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -49,37 +43,10 @@ class LockClearsDialogsTest {
         }
     }
 
-    /**
-     * A previous ActivityScenario.close() leaves androidx.test's EmptyActivity up until an async
-     * broadcast finishes it. Left alive, moveToState(CREATED) reuses its task, and the late
-     * finish brings MainActivity back to RESUMED. Finish it before launching.
-     */
-    private fun finishEmptyActivity() {
-        context.sendBroadcast(Intent("androidx.test.core.app.InstrumentationActivityInvoker.FINISH_EMPTY_ACTIVITIES"))
-        val deadline = SystemClock.elapsedRealtime() + 5_000
-        while (emptyActivityInHistory()) {
-            check(SystemClock.elapsedRealtime() < deadline) { "androidx.test's EmptyActivity never finished" }
-            SystemClock.sleep(50)
-        }
-    }
-
-    private fun emptyActivityInHistory() = shell("dumpsys activity activities").lines()
-        .any { "Hist" in it && EMPTY_ACTIVITY.substringAfter('/') in it }
-
-    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
-        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
-    ).use { it.readBytes().decodeToString() }
-
-    @Test fun setupFinishesALeftoverEmptyActivity() {
-        shell("am start -W -n $EMPTY_ACTIVITY")
-        assertTrue("Leftover EmptyActivity was not started", emptyActivityInHistory())
-        finishEmptyActivity()
-        assertFalse(emptyActivityInHistory())
-    }
-
     @After fun cleanup() {
         AppLockManager.lock()
         PairingStore(context).clear()
+        showOverKeyguard.awaitNoEmptyActivity()
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -101,11 +68,13 @@ class LockClearsDialogsTest {
 
     @Test fun backgroundClearsAndDismissesUnsavedForm() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var activity: MainActivity
             lateinit var dialog: AlertDialog
             lateinit var input: EditText
-            scenario.onActivity { activity ->
+            scenario.onActivity { launched ->
+                activity = launched
                 assertTrue("Fixture activity must be unlocked", AppLockManager.isUnlocked())
-                secretField(activity).let { dialog = it.first; input = it.second }
+                secretField(launched).let { dialog = it.first; input = it.second }
             }
             scenario.moveToState(Lifecycle.State.CREATED)
             // ActivityScenario observes super.onStop before our override finishes clearing views.
@@ -113,6 +82,14 @@ class LockClearsDialogsTest {
                 assertFalse(AppLockManager.isUnlocked())
                 assertFalse(dialog.isShowing)
                 assertEquals("", input.text.toString())
+                // Finish the stopped activity directly so ActivityScenario.close() does not
+                // re-launch EmptyActivity while EmptyActivity from moveToState(CREATED) is
+                // already resumed on top (which hits ActivityScenario's 45 s timeout).
+                activity.finish()
+            }
+            val deadline = SystemClock.elapsedRealtime() + 5_000
+            while (scenario.state != Lifecycle.State.DESTROYED && SystemClock.elapsedRealtime() < deadline) {
+                SystemClock.sleep(25)
             }
         }
     }
