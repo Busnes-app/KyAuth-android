@@ -106,12 +106,13 @@ private const val ACCOUNT_BUSY = "Pairing or unpairing is already in progress."
 private const val VAULT_UNREADABLE = "The TOTP vault could not be read. ${BuildConfig.BRAND_NAME} stays locked and has not changed it."
 
 class MainActivity : AppCompatActivity() {
-    private lateinit var store: PairingStore
+    // Resolved per access so MainActivity never holds a stale store across a wipe.
+    private val store: PairingStore get() = PairingStore(this)
     private lateinit var qrScanner: QrScanner
     private val executor: Executor by lazy { ContextCompat.getMainExecutor(this) }
     private val handler = Handler(Looper.getMainLooper())
     private val openDialogs = mutableSetOf<AlertDialog>()
-    private val idlePreferences by lazy { getSharedPreferences("app_lock", MODE_PRIVATE) }
+    private val idlePreferences get() = getSharedPreferences("app_lock", MODE_PRIVATE)
     private fun idleMinutes() = IdleLock.validatedMinutes(idlePreferences.getInt("idle_lock_minutes", 5))
     private fun idleTimeoutMillis() = idleMinutes() * 60_000L
 
@@ -249,7 +250,6 @@ class MainActivity : AppCompatActivity() {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         }
         RemovedPasskey.delete(this)
-        store = PairingStore(this)
         if (store.accounts().isNotEmpty() && PushStore(this).transport == PushCredential.FCM) ChannelPush.resume()
         qrScanner = ChannelQrScanner.create(this, ::onQrScanned)
         addAccountHolder = androidx.lifecycle.ViewModelProvider(this)[AddAccountHolder::class.java]

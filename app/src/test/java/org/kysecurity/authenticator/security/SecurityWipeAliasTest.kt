@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * The wipe sweeps AndroidKeyStore by alias prefix. A KyAuth key the sweep does not match survives a
@@ -51,5 +52,36 @@ class SecurityWipeAliasTest {
     fun `ignores keys belonging to other software`() {
         assertFalse(SecurityWipe.isAppAlias("bitwarden_key"))
         assertFalse(SecurityWipe.isAppAlias("com.example.kyauth_lookalike"))
+    }
+
+    @Test
+    fun `deleteSharedPreferences list contains only retired legacy prefs files`() {
+        val livePrefs = setOf("pairing_store", "push", "mfa_push_challenge", "app_lock", "appearance")
+        assertEquals(
+            setOf("identity_passkey_store", "pairing", "identity_passkey", "kypasswords_pairing"),
+            SecurityWipe.PREFS_FILES.toSet(),
+        )
+        for (name in livePrefs) {
+            assertFalse("live prefs $name must be cleared in place, not deleted", name in SecurityWipe.PREFS_FILES)
+        }
+    }
+
+    @Test
+    fun `app sources only call deleteSharedPreferences for retired legacy files`() {
+        val appRoots = listOf("src/main", "src/gms", "src/fdroid").map(::File).filter { it.exists() }
+        val sources = appRoots.flatMap { root -> root.walkTopDown().filter { it.extension == "kt" }.toList() }
+        assertTrue("no app sources found from ${File("").absolutePath}", sources.isNotEmpty())
+        val callers = sources.filter { "deleteSharedPreferences(" in it.readText() }
+        assertEquals(setOf("SecurityWipe.kt", "RemovedPasskey.kt"), callers.map { it.name }.toSet())
+        val livePrefs = listOf("pairing_store", "push", "mfa_push_challenge", "app_lock", "appearance")
+        callers.forEach { file ->
+            val text = file.readText()
+            livePrefs.forEach { name ->
+                assertFalse(
+                    "${file.path} calls deleteSharedPreferences on live prefs $name",
+                    """deleteSharedPreferences\("$name"\)""".toRegex().containsMatchIn(text),
+                )
+            }
+        }
     }
 }

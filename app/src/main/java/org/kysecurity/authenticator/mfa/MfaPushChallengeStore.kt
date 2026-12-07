@@ -76,7 +76,8 @@ object MfaPushChallengeParser {
 
 /** One pending request per pairing, under key `challenge/{pairingId}`. */
 class MfaPushChallengeStore(context: Context) {
-    private val preferences = context.getSharedPreferences("mfa_push_challenge", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext ?: context
+    private val preferences: SharedPreferences get() = appContext.getSharedPreferences("mfa_push_challenge", Context.MODE_PRIVATE)
 
     // Every read-modify-write holds LOCK, shared by all instances: a push saved while an answer
     // completes must not be cleared by the answer's compare-then-clear.

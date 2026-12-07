@@ -41,7 +41,7 @@ class PushStoreTest {
     }
 
     @Before @After fun reset() {
-        context.deleteSharedPreferences("push")
+        context.getSharedPreferences("push", Context.MODE_PRIVATE).edit().clear().commit()
         PairingStore(context).clear()
     }
 

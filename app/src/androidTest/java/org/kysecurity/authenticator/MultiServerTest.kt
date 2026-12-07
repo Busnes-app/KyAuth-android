@@ -49,7 +49,7 @@ class MultiServerTest {
         AppLockManager.lock()
         MfaPushChallengeStore(context).clearAll()
         PairingStore(context).clear()
-        context.deleteSharedPreferences("push")
+        context.getSharedPreferences("push", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     private fun texts(view: View): List<String> = buildList {
