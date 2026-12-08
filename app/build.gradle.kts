@@ -205,7 +205,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("com.google.android.material:material:1.14.0")
-    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.biometric:biometric:1.4.0")
     gmsImplementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     gmsImplementation("com.google.firebase:firebase-messaging:26.0.2")
     "fdroidImplementation"("com.journeyapps:zxing-android-embedded:4.3.0")
