@@ -14,10 +14,12 @@ import org.kysecurity.authenticator.security.PushKeyWrap
  * with a 2xx), the refresh-pending flag and the FCM push keys.
  */
 class PushStore(context: Context) {
-    private val preferences = context.getSharedPreferences("push", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext ?: context
+    // Resolved on each use so a holder can never outlive Android's SharedPreferences cache entry.
+    private val preferences: SharedPreferences get() = appContext.getSharedPreferences("push", Context.MODE_PRIVATE)
 
     init {
-        synchronized(LOCK) { migrate(PairingStore(context)) }
+        synchronized(LOCK) { migrate(PairingStore(appContext)) }
     }
 
     var transport: String

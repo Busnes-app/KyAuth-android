@@ -1,6 +1,7 @@
 package org.kysecurity.authenticator.pairing
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import org.kysecurity.authenticator.mfa.MfaMessage
@@ -30,8 +31,11 @@ data class PairedAccount(
 }
 
 /** KyIdentity pairings, at most one per server origin (prefs `pairing_store`, key `pairings`). */
-class PairingStore(context: Context) {
-    private val preferences = context.getSharedPreferences("pairing_store", Context.MODE_PRIVATE)
+class PairingStore internal constructor(private val prefsProvider: () -> SharedPreferences) {
+    constructor(context: Context) : this(provider(context))
+
+    // Resolved on each use so a long-lived holder can never outlive Android's SharedPreferences cache entry.
+    private val preferences: SharedPreferences get() = prefsProvider()
 
     /**
      * This phone's identifier at [serverUrl]. Stable per server, because KyIdentity upserts a device
@@ -109,7 +113,7 @@ class PairingStore(context: Context) {
     /** Removes every pairing. Callers have unregistered every push instance first (`SecurityWipe.clearPush`). */
     fun clear(): Unit = synchronized(LOCK) {
         preferences.edit().remove(PAIRINGS).remove(STAGED).apply { LEGACY_KEYS.forEach { remove(it) } }
-            .commit() // synchronous: SecurityWipe deletes the file next, and a queued write would recreate it
+            .commit()
     }
 
     private fun write(accounts: List<PairedAccount>) {
@@ -143,6 +147,11 @@ class PairingStore(context: Context) {
     }
 
     internal companion object {
+        private fun provider(context: Context): () -> SharedPreferences {
+            val appContext = context.applicationContext ?: context
+            return { appContext.getSharedPreferences("pairing_store", Context.MODE_PRIVATE) }
+        }
+
         // Every read-modify-write holds LOCK, shared by all instances: services and the activity write from different threads.
         private val LOCK = Any()
         private const val PAIRINGS = "pairings"

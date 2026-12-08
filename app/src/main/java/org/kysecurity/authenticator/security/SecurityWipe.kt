@@ -12,19 +12,16 @@ import java.security.KeyStore
 object SecurityWipe {
     fun wipe(context: Context) {
         clearPush(context)
-        // 1. Wipe PairingStore
+        // 1. Wipe PairingStore and retired legacy prefs
         runCatching { org.kysecurity.authenticator.signon.KyIdentityAccount.remove(context) }
-        runCatching { PairingStore(context).clear() }
-        // Prefs files: current, then legacy ones (removed passkey, encrypted, KyPasswords session).
+        // Cleared, not deleted: deleting evicts Android's SharedPreferences cache entry while an
+        // open activity still holds the old instance, splitting later writes from fresh readers.
+        clearPrefs(context, "pairing_store")
+        // Retired legacy prefs files only (removed passkey, encrypted, KyPasswords session).
         PREFS_FILES.forEach { runCatching { context.deleteSharedPreferences(it) } }
 
-        // 2. Wipe AppLock SharedPreferences
-        runCatching {
-            context.getSharedPreferences("app_lock", Context.MODE_PRIVATE)
-                .edit()
-                .clear()
-                .commit()
-        }
+        // 2. Wipe AppLock SharedPreferences (cleared in place to keep Android's prefs cache intact).
+        clearPrefs(context, "app_lock")
 
         // 3. Wipe all app files (including the TOTP vault)
         runCatching {
@@ -59,10 +56,19 @@ object SecurityWipe {
 
     private const val ANDROIDX_MASTER_KEY = "_androidx_security_master_key_"
 
+    /** Retired legacy prefs files only: live prefs files must be cleared in place, never deleted. */
     internal val PREFS_FILES = listOf(
-        "pairing_store", "identity_passkey_store", "pairing", "identity_passkey",
-        "kypasswords_pairing",
+        "identity_passkey_store", "pairing", "identity_passkey", "kypasswords_pairing",
     )
+
+    private fun clearPrefs(context: Context, name: String) {
+        runCatching {
+            context.getSharedPreferences(name, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+        }
+    }
 
     /**
      * Push delivery state, for wipe and unpair. The connector's unregister deletes each instance's
@@ -75,9 +81,10 @@ object SecurityWipe {
         val instances = runCatching { PairingStore(context).accounts().map { it.id } + PushStore(context).ids() }.getOrDefault(emptyList())
         (instances + PairedAccount.LEGACY_ID).toSet().forEach { runCatching { UnifiedPushRegistrar.unregister(context, it) } }
         ChannelPush.forget()
-        runCatching { context.deleteSharedPreferences("push") }
-        // Cleared, not deleted: deleting drops the cached prefs a window observes, and later requests would not show.
-        runCatching { context.getSharedPreferences("mfa_push_challenge", Context.MODE_PRIVATE).edit().clear().commit() }
+        // Cleared, not deleted: deleting evicts Android's SharedPreferences cache entry, dropping
+        // observers and splitting any live holder from fresh readers in this process.
+        clearPrefs(context, "push")
+        clearPrefs(context, "mfa_push_challenge")
         runCatching { context.getSystemService(NotificationManager::class.java).cancelAll() }
     }
 
