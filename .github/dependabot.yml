@@ -8,6 +8,10 @@ updates:
     groups:
       gradle:
         patterns: ["*"]
+    ignore:
+      # CodeQL only extracts Kotlin below 2.4.30; lift once it supports 2.5.
+      - dependency-name: "org.jetbrains.kotlin:kotlin-gradle-plugin"
+        versions: [">=2.4.30"]
   # Workflow actions are pinned by commit SHA; Dependabot moves the SHA and its version comment.
   - package-ecosystem: github-actions
     directory: /

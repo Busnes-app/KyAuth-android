@@ -10,7 +10,7 @@ buildscript {
             classpath("org.jdom:jdom2:2.0.6.1")
             classpath("org.apache.commons:commons-lang3:3.22.0")
             classpath("com.google.guava:guava:33.8.0-jre")
-            classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
+            classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
         }
     }
 }
