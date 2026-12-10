@@ -40,29 +40,30 @@ jobs:
         run: |
           export KYAUTH_KEYSTORE="$RUNNER_TEMP/release.jks"
           base64 -d <<<"$KEYSTORE_BASE64" > "$KYAUTH_KEYSTORE"
-          ./gradlew assembleGithubRelease assembleFdroidRelease bundlePlayRelease
+          ./gradlew assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyFdroidRelease bundleKrotriPlayRelease
           rm "$KYAUTH_KEYSTORE"
       # An unsigned APK is named *-unsigned.apk, so a missing secret fails the copy; apksigner
       # proves the signature and prints the certificate digest for the notes.
+      # TODO: publish krotri-auth-*-fdroid.apk to Krotri's own F-Droid repository once its index pipeline and secrets exist.
       - name: Verify and stage
         run: |
           apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           mkdir dist
-          for channel in github fdroid; do
-            cp "app/build/outputs/apk/$channel/release/app-$channel-release.apk" "dist/kyauth-$GITHUB_REF_NAME-$channel.apk"
-          done
+          cp "app/build/outputs/apk/krotriGithub/release/app-krotri-github-release.apk" "dist/krotri-auth-$GITHUB_REF_NAME-github.apk"
+          cp "app/build/outputs/apk/krotriFdroid/release/app-krotri-fdroid-release.apk" "dist/krotri-auth-$GITHUB_REF_NAME-fdroid.apk"
+          cp "app/build/outputs/apk/kyFdroid/release/app-ky-fdroid-release.apk" "dist/kyauth-$GITHUB_REF_NAME-fdroid.apk"
           for apk in dist/*.apk; do "$apksigner" verify "$apk"; done
-          digest=$("$apksigner" verify --print-certs dist/kyauth-"$GITHUB_REF_NAME"-github.apk | grep -oP 'SHA-256 digest: \K\w+' | head -1)
+          digest=$("$apksigner" verify --print-certs dist/kyauth-"$GITHUB_REF_NAME"-fdroid.apk | grep -oP 'SHA-256 digest: \K\w+' | head -1)
           [[ -n "$digest" ]]
           echo "DIGEST=$digest" >> "$GITHUB_ENV"
           (cd dist && sha256sum -- ./*.apk > SHA256SUMS)
       # jarsigner exits 0 on an unsigned bundle, so match its verdict.
       - name: Verify and stage the Play bundle
         run: |
-          aab=app/build/outputs/bundle/playRelease/app-play-release.aab
+          aab=app/build/outputs/bundle/krotriPlayRelease/app-krotri-play-release.aab
           jarsigner -verify "$aab" | grep -x 'jar verified.'
           mkdir -p play/whatsnew
-          cp "$aab" app/build/outputs/mapping/playRelease/mapping.txt play/
+          cp "$aab" app/build/outputs/mapping/krotriPlayRelease/mapping.txt play/
           code=$(grep -oP 'versionCode = \K\d+' app/build.gradle.kts)
           cp "fastlane/metadata/android/en-US/changelogs/$code.txt" play/whatsnew/whatsnew-en-US
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -132,7 +133,7 @@ jobs:
         with:
           serviceAccountJsonPlainText: ${{ env.PLAY_JSON }}
           packageName: org.kysecurity.authenticator
-          releaseFiles: app-play-release.aab
+          releaseFiles: app-krotri-play-release.aab
           mappingFile: mapping.txt
           whatsNewDirectory: whatsnew
           track: internal

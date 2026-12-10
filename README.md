@@ -56,14 +56,16 @@ Unit tests and pairing success alone do not prove background delivery.
 
 ## Builds
 
-| Build | Channel | Sign-in request delivery | QR scanner |
-|---|---|---|---|
-| `play` | [Google Play](https://play.google.com/store/apps/details?id=org.kysecurity.authenticator) | Firebase (default) or UnifiedPush | Google Play services |
-| `github` | GitHub releases | Firebase (default) or UnifiedPush | Google Play services |
-| `fdroid` | F-Droid | UnifiedPush only, no Google code | Built-in (zxing) |
+| Build | Brand | Channel | Sign-in request delivery | QR scanner |
+|---|---|---|---|---|
+| `krotriPlay` | Krotri Auth | [Google Play](https://play.google.com/store/apps/details?id=org.kysecurity.authenticator) | Firebase (default) or UnifiedPush | Google Play services |
+| `krotriGithub` | Krotri Auth | GitHub releases | UnifiedPush only, no Google code | Built-in (zxing) |
+| `krotriFdroid` | Krotri Auth | Krotri F-Droid repo | UnifiedPush only, no Google code | Built-in (zxing) |
+| `kyFdroid` | KyAuth | Main F-Droid repo | UnifiedPush only, no Google code | Built-in (zxing) |
 
-All three share one app ID, so only one can be installed at a time. They are signed with
-different keys: switching builds means uninstalling, then pairing again.
+All four share one app ID (`org.kysecurity.authenticator`), so only one can be installed at a time.
+Play builds are re-signed by Google Play; GitHub and Krotri F-Droid APKs use the release key; main
+F-Droid builds reproducibly from source. Switching signer requires uninstalling, then pairing again.
 
 ### UnifiedPush
 
@@ -71,8 +73,8 @@ With UnifiedPush, KyIdentity sends sign-in requests straight to your own distrib
 [ntfy](https://ntfy.sh), with no Google relay in between. Requests are end-to-end encrypted
 (RFC 8291): the distributor sees when a request is sent, never what it says.
 
-On F-Droid, install a distributor before pairing; KyAuth asks you to pick one when it shows the pairing screen.
-On Play and GitHub builds, switch in **Settings → Sign-in request delivery**.
+On GitHub and F-Droid builds, install a distributor before pairing; the app asks you to pick one when it shows the pairing screen.
+On Google Play builds, switch in **Settings → Sign-in request delivery**.
 
 A distributor on your LAN (a private IP) needs `KYIDENTITY_ALLOW_PRIVATE_CALLBACKS=true` on the
 KyIdentity server. It is off by default.
@@ -100,16 +102,17 @@ KyIdentity server. It is off by default.
 
 Clone this repository, install the Android SDK required by `app/build.gradle.kts`, and
 set `ANDROID_HOME` or a gitignored `local.properties` SDK path. For a local evaluation,
-`./gradlew installFdroidDebug` builds/installs a development APK on a connected Android
+`./gradlew installKyFdroidDebug` builds/installs a development APK on a connected Android
 12+ test device without Firebase. It cannot update a differently signed release.
 
 Any JDK 17 or newer can start the build. The Gradle wrapper fetches Gradle, and Gradle provisions
 the JDK 25 its daemon needs.
 
 ```bash
-./gradlew assemblePlayDebug          # or assembleGithubDebug, assembleFdroidDebug
-./gradlew testPlayDebugUnitTest testFdroidDebugUnitTest lintPlayDebug lintFdroidDebug
-./gradlew connectedPlayDebugAndroidTest   # needs an emulator; Keystore tests temporarily set a screen-lock PIN
+./gradlew assembleKrotriPlayDebug          # or assembleKrotriGithubDebug, assembleKrotriFdroidDebug, assembleKyFdroidDebug
+./gradlew testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest \
+  lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug
+./gradlew connectedKrotriPlayDebugAndroidTest   # needs an emulator; Keystore tests temporarily set a screen-lock PIN
 # A physical-device check is still needed for real push, biometrics and hardware attestation.
 ```
 
@@ -121,8 +124,8 @@ Without them, `assemble*Release` produces an unsigned APK.
 ## Releasing
 
 Bump `versionCode` and `versionName`, add `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`,
-then push a `v<versionName>` tag. The Release workflow signs the GitHub and F-Droid APKs and
-publishes them with SHA-256 sums, build provenance and the signing certificate digest. It reads
+then push a `v<versionName>` tag. The Release workflow signs the `krotriGithub`, `krotriFdroid`, and
+`kyFdroid` APKs and publishes them with SHA-256 sums, build provenance and the signing certificate digest. It reads
 the `release` environment's secrets: `KYAUTH_KEYSTORE_BASE64` (`base64 -w0` of the keystore),
 `KYAUTH_STORE_PASSWORD`, `KYAUTH_KEY_ALIAS` and `KYAUTH_KEY_PASSWORD`. F-Droid notes are in
 [docs/f-droid.md](docs/f-droid.md).
@@ -132,7 +135,7 @@ release and keeps its notes and publication status. Existing assets are never ov
 an asset-name collision fails publication. The run retains verified APKs, checksums and provenance
 as the `release-assets` artifact for seven days, so a publication failure need not lose the build.
 
-The same run builds the Play bundle, signed with that keystore as the Play upload key, and a
+The same run builds the `krotriPlay` bundle, signed with that keystore as the Play upload key, and a
 second `play` job uploads it to the internal track with `PLAY_SERVICE_ACCOUNT_JSON` (a service
 account with Release permission on this app). Promote it to testing or production in Play Console.
 Without that secret the job skips the upload with a warning; upload the run's `play-bundle`

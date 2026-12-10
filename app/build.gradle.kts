@@ -30,7 +30,8 @@ val signingMaterial: Map<String, String>? = run {
 }
 
 // Display names and defaults from ky-ui's generated brand-build files.
-// Play ships Krotri; F-Droid and GitHub ship Ky (owner decision, 2026-12-03).
+// Brand is independent of distribution channel (owner decision, 2026-12-10):
+// krotri ships Krotri Auth (play, github, fdroid); ky ships KyAuth (fdroid only).
 // Refresh from ky-ui:
 //   `node <ky-ui>/scripts/brand.mjs > app/brand-build.json`
 //   `KY_BRAND=krotri node <ky-ui>/scripts/brand.mjs > app/brand-build-krotri.json`
@@ -128,26 +129,33 @@ android {
     // F-Droid rejects the Google-encrypted dependency block in an APK; Play reads it from the bundle.
     dependenciesInfo { includeInApk = false }
 
-    // One applicationId for every channel: KyIdentity pins attestation to it, and the
+    // One applicationId for every variant: KyIdentity pins attestation to it, and the
     // org.kysecurity.identity account type can have only one owner on a device.
-    flavorDimensions += "channel"
+    // Brand is decoupled from channel; only play carries Google/FCM/ML Kit dependencies.
+    flavorDimensions += listOf("brand", "channel")
     productFlavors {
+        create("krotri") {
+            dimension = "brand"
+            isDefault = true
+            applyBrand("krotri", krotriBrand)
+        }
+        create("ky") {
+            dimension = "brand"
+            applyBrand("ky", kyBrand)
+        }
         create("play") {
             dimension = "channel"
             isDefault = true
             buildConfigField("boolean", "HAS_FCM", "true")
-            applyBrand("krotri", krotriBrand)
         }
+        // GitHub and F-Droid channels ship no Google code: UnifiedPush only, zxing for QR.
         create("github") {
             dimension = "channel"
-            buildConfigField("boolean", "HAS_FCM", "true")
-            applyBrand("ky", kyBrand)
+            buildConfigField("boolean", "HAS_FCM", "false")
         }
-        // F-Droid ships no Google code: UnifiedPush only, zxing for QR.
         create("fdroid") {
             dimension = "channel"
             buildConfigField("boolean", "HAS_FCM", "false")
-            applyBrand("ky", kyBrand)
         }
     }
 
@@ -159,11 +167,21 @@ android {
             getByName("debug").res.directories.add(fixture.resolve("res").path)
         }
         // Both: the Java source directories alone do not reach kotlinc for a flavor source set.
-        listOf("play", "github").forEach { flavor ->
-            getByName(flavor).java.directories.add("src/gms/java")
-            getByName(flavor).kotlin.directories.add("src/gms/java")
-            getByName(flavor).res.directories.add("src/gms/res")
-            getByName(flavor).manifest.srcFile("src/gms/AndroidManifest.xml")
+        // Only Play carries Firebase/ML Kit; GitHub and F-Droid share the Google-free source set.
+        getByName("play").apply {
+            java.directories.add("src/gms/java")
+            kotlin.directories.add("src/gms/java")
+            res.directories.add("src/gms/res")
+            manifest.srcFile("src/gms/AndroidManifest.xml")
+        }
+        getByName("github").apply {
+            java.directories.add("src/fdroid/java")
+            kotlin.directories.add("src/fdroid/java")
+            manifest.srcFile("src/fdroid/AndroidManifest.xml")
+        }
+        getByName("testGithub").apply {
+            java.directories.add("src/testFdroid/java")
+            kotlin.directories.add("src/testFdroid/java")
         }
     }
 
@@ -193,10 +211,24 @@ android {
     }
 }
 
-// Google dependencies, named once and extended into play and github only.
+// Only four brand × channel variants are shipped: krotriPlay, krotriGithub, krotriFdroid, kyFdroid.
+// kyPlay and kyGithub do not exist.
+androidComponents {
+    beforeVariants { variant ->
+        val brand = variant.productFlavors.firstOrNull { it.first == "brand" }?.second
+        val channel = variant.productFlavors.firstOrNull { it.first == "channel" }?.second
+        if (brand == "ky" && channel != "fdroid") {
+            variant.enable = false
+        }
+    }
+}
+
+// Google dependencies belong to the Play channel only; GitHub and F-Droid use ZXing.
 val gmsImplementation = configurations.create("gmsImplementation")
 configurations.named("playImplementation") { extendsFrom(gmsImplementation) }
-configurations.named("githubImplementation") { extendsFrom(gmsImplementation) }
+val fossImplementation = configurations.create("fossImplementation")
+configurations.named("githubImplementation") { extendsFrom(fossImplementation) }
+configurations.named("fdroidImplementation") { extendsFrom(fossImplementation) }
 
 dependencies {
     // AGP's lint tool resolves Guava 33.4.0, which has a published advisory. Tooling
@@ -208,7 +240,7 @@ dependencies {
     implementation("androidx.biometric:biometric:1.4.0")
     gmsImplementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     gmsImplementation("com.google.firebase:firebase-messaging:26.0.2")
-    "fdroidImplementation"("com.journeyapps:zxing-android-embedded:4.3.0")
+    fossImplementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("org.unifiedpush.android:connector:3.3.6")
     // WebPush HKDF. Already shipped by the connector (runtime scope); same version, so no new code in the APK.
     implementation("com.google.crypto.tink:tink:1.24.0")

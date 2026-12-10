@@ -30,8 +30,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
-      # Caches are written from main only; PRs read them.
+      # Caches are written from main only; PRs and merge groups read them.
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Enable Gradle build and configuration caches
         run: printf 'org.gradle.caching=true\norg.gradle.configuration-cache=true\norg.gradle.parallel=true\norg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8\n' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       # gradle-wrapper.jar is a committed binary: check it against Gradle's published checksums.
@@ -39,17 +41,32 @@ jobs:
       - run: scripts/check-no-binaries.sh
       - run: python3 scripts/test-release-publication.py
       # Release APKs are unsigned here: the build signs only when the KYAUTH_* signing material exists.
-      # Skip lintVital*Release because full lint*Debug already runs across every flavor in this invocation.
+      # Skip lintVital*Release because full lint*Debug already runs across every variant in this invocation.
       - run: >-
-          ./gradlew testPlayDebugUnitTest testGithubDebugUnitTest testFdroidDebugUnitTest
-          lintPlayDebug lintGithubDebug lintFdroidDebug
-          assemblePlayRelease assembleGithubRelease assembleFdroidRelease
-          -x lintVitalPlayRelease -x lintVitalGithubRelease -x lintVitalFdroidRelease
-          compilePlayDebugAndroidTestSources
-      - name: F-Droid build carries no Google Play code
+          ./gradlew
+          testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest
+          lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug
+          assembleKrotriPlayRelease assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyFdroidRelease
+          -x lintVitalKrotriPlayRelease -x lintVitalKrotriGithubRelease -x lintVitalKrotriFdroidRelease -x lintVitalKyFdroidRelease
+          compileKrotriPlayDebugAndroidTestSources compileKyFdroidDebugAndroidTestSources
+      - name: Non-Play builds carry no Google Play code and forbidden variants do not exist
         run: |
-          deps=$(./gradlew -q :app:dependencies --configuration fdroidReleaseRuntimeClasspath)
-          if grep -E 'com\.google\.(firebase|android\.gms|mlkit)' <<<"$deps"; then exit 1; fi
+          for config in krotriGithubReleaseRuntimeClasspath krotriFdroidReleaseRuntimeClasspath kyFdroidReleaseRuntimeClasspath; do
+            deps=$(./gradlew -q :app:dependencies --configuration "$config")
+            if grep -E 'com\.google\.(firebase|android\.gms|mlkit)' <<<"$deps"; then
+              echo "Forbidden Google dependency in $config" >&2
+              exit 1
+            fi
+          done
+          play_deps=$(./gradlew -q :app:dependencies --configuration krotriPlayReleaseRuntimeClasspath)
+          if ! grep -Eq 'com\.google\.(firebase|android\.gms|mlkit)' <<<"$play_deps"; then
+            echo "Control check failed: expected Google dependencies in krotriPlayReleaseRuntimeClasspath" >&2
+            exit 1
+          fi
+          if find app/build/outputs/apk -maxdepth 2 \( -name 'kyPlay' -o -name 'kyGithub' \) | grep -q .; then
+            echo "Forbidden kyPlay or kyGithub variant output exists" >&2
+            exit 1
+          fi
 
   device:
     if: github.event.pull_request.draft != true
@@ -58,15 +75,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [Play, Fdroid]
+        variant: [KrotriPlay, KyFdroid]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 25
-      # Caches are written from main only; PRs read them.
+      # Caches are written from main only; PRs and merge groups read them.
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Enable Gradle build and configuration caches
         run: printf 'org.gradle.caching=true\norg.gradle.configuration-cache=true\norg.gradle.parallel=true\norg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8\n' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       # Separate runner: validate here too, before the emulator script runs ./gradlew.
@@ -79,7 +98,7 @@ jobs:
       # Compile while the fixtures run and the emulator boots; the device run reuses the outputs.
       - name: Start debug build
         # The step shell runs with -e, so the failure is caught: an unwritten marker would hang the device step.
-        run: (rc=0; ./gradlew --no-daemon assemble${{ matrix.channel }}Debug assemble${{ matrix.channel }}DebugAndroidTest || rc=$?; echo "$rc" > "$RUNNER_TEMP/prebuild.rc") > "$RUNNER_TEMP/prebuild.log" 2>&1 &
+        run: (rc=0; ./gradlew --no-daemon assemble${{ matrix.variant }}Debug assemble${{ matrix.variant }}DebugAndroidTest || rc=$?; echo "$rc" > "$RUNNER_TEMP/prebuild.rc") > "$RUNNER_TEMP/prebuild.log" 2>&1 &
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.3'
@@ -113,13 +132,13 @@ jobs:
             # No PIN here: SecureLockScreen sets one only around the Keystore tests, so no PIN
             # keyguard can interrupt the UI tests.
             until [ -f "$RUNNER_TEMP/prebuild.rc" ]; do sleep 5; done; cat "$RUNNER_TEMP/prebuild.log"; rc=$(cat "$RUNNER_TEMP/prebuild.rc"); [ "$rc" -eq 0 ] || exit "$rc"
-            scripts/test-android.sh "$(adb get-serialno)" ${{ matrix.channel }}
-            scripts/capture-screenshots.sh "$(adb get-serialno)" ${{ matrix.channel }}
+            scripts/test-android.sh "$(adb get-serialno)" ${{ matrix.variant }}
+            scripts/capture-screenshots.sh "$(adb get-serialno)" ${{ matrix.variant }}
       # Keep passing and failing native counters alongside the complete device report.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-test-results-${{ matrix.channel }}
+          name: android-test-results-${{ matrix.variant }}
           include-hidden-files: true
           path: |
             app/build/outputs/androidTest-results/
@@ -136,7 +155,7 @@ jobs:
         id: screenshots
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: store-screenshots-${{ matrix.channel }}
+          name: store-screenshots-${{ matrix.variant }}
           path: |
             build/screenshots/*/*/*.png
             build/screenshots/*/index.html
@@ -147,12 +166,12 @@ jobs:
         if: success() && steps.screenshots.outcome == 'success'
         env:
           ARTIFACT_URL: ${{ steps.screenshots.outputs.artifact-url }}
-          CHANNEL: ${{ matrix.channel }}
+          VARIANT: ${{ matrix.variant }}
         run: |
           {
-            echo "## Screen gallery ($CHANNEL)"
+            echo "## Screen gallery ($VARIANT)"
             echo ""
-            echo "Artifact: [store-screenshots-$CHANNEL]($ARTIFACT_URL) (contains \`index.html\` and PNGs)"
+            echo "Artifact: [store-screenshots-$VARIANT]($ARTIFACT_URL) (contains \`index.html\` and PNGs)"
             echo ""
             cat build/screenshots/*/gallery-summary.md
           } >> "$GITHUB_STEP_SUMMARY"
