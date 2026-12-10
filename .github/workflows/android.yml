@@ -35,7 +35,7 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Enable Gradle build and configuration caches
-        run: printf 'org.gradle.caching=true\norg.gradle.configuration-cache=true\norg.gradle.parallel=true\norg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8\n' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+        run: printf 'org.gradle.caching=true\norg.gradle.configuration-cache=true\norg.gradle.parallel=true\norg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8\nsystemProp.org.gradle.internal.repository.max.tentatives=6\nsystemProp.org.gradle.internal.repository.initial.backoff=2000\n' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       # gradle-wrapper.jar is a committed binary: check it against Gradle's published checksums.
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - run: scripts/check-no-binaries.sh
@@ -87,7 +87,7 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Enable Gradle build and configuration caches
-        run: printf 'org.gradle.caching=true\norg.gradle.configuration-cache=true\norg.gradle.parallel=true\norg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8\n' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+        run: printf 'org.gradle.caching=true\norg.gradle.configuration-cache=true\norg.gradle.parallel=true\norg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8\nsystemProp.org.gradle.internal.repository.max.tentatives=6\nsystemProp.org.gradle.internal.repository.initial.backoff=2000\n' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       # Separate runner: validate here too, before the emulator script runs ./gradlew.
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       # Cache the API 35 system image to avoid ~1.5 GB downloads and transient sdkmanager zip errors.
