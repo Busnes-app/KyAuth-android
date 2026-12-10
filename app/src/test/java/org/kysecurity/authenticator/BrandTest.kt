@@ -8,28 +8,35 @@ import org.junit.Test
 import org.kysecurity.authenticator.signon.TrustedConsumers
 import java.io.File
 
-/** Per-channel branding comes from ky-ui's brand-build files: Play ships Krotri, F-Droid and GitHub ship Ky. */
+/** Brand and channel are orthogonal: krotri ships Krotri Auth (play, github, fdroid); ky ships KyAuth (fdroid). */
 class BrandTest {
-    private val isPlay = BuildConfig.FLAVOR == "play"
-    private val profileFile = if (isPlay) "brand-build-krotri.json" else "brand-build.json"
+    private val isKrotri = BuildConfig.FLAVOR_brand == "krotri"
+    private val isPlay = BuildConfig.FLAVOR_channel == "play"
+    private val profileFile = if (isKrotri) "brand-build-krotri.json" else "brand-build.json"
     private val brandJson get() = JSONObject(File(profileFile).readText())
     private fun native(product: String) =
         brandJson.getJSONObject("products").getJSONObject(product).getJSONObject("native")
 
     @Test
-    fun buildConfigMatchesChannelBrandProfile() {
-        val expectedProfile = if (isPlay) "krotri" else "ky"
+    fun buildConfigMatchesBrandAndChannel() {
+        assertTrue(
+            "unexpected flavor ${BuildConfig.FLAVOR}",
+            BuildConfig.FLAVOR in setOf("krotriPlay", "krotriGithub", "krotriFdroid", "kyFdroid"),
+        )
+        assertEquals("org.kysecurity.authenticator", BuildConfig.APPLICATION_ID)
+        assertEquals(isPlay, BuildConfig.HAS_FCM)
+        val expectedProfile = if (isKrotri) "krotri" else "ky"
         assertEquals(expectedProfile, BuildConfig.BRAND_PROFILE)
         assertEquals(native("kyauth").getString("name"), BuildConfig.BRAND_NAME)
         assertEquals(native("kyidentity").getString("name"), BuildConfig.IDENTITY_NAME)
         assertEquals(native("kypost").getString("name"), BuildConfig.MAIL_NAME)
         assertEquals(brandJson.getJSONObject("strings").getString("operatorLine"), BuildConfig.OPERATOR_LINE)
-        val expectedTheme = if (isPlay) "heather-pair" else "busnes-pair"
+        val expectedTheme = if (isKrotri) "heather-pair" else "busnes-pair"
         assertEquals(expectedTheme, BuildConfig.DEFAULT_THEME_PAIR)
     }
 
     @Test
-    fun nonPlayNeverShowsKrotriAndPlayNeverShowsKyProductNames() {
+    fun kyNeverShowsKrotriAndKrotriNeverShowsKyProductNames() {
         val kyProductNames = Regex("""\b(KyAuth|KyIdentity|KySignOn|KyPost|KyDrive|KyCalendar|KyNotes|KyMessages|KyVault|KyVerify)\b""")
         val krotri = Regex("""\bKrotri\b""", RegexOption.IGNORE_CASE)
         val zentri = Regex("""\bZentri\b""", RegexOption.IGNORE_CASE)
@@ -51,7 +58,7 @@ class BrandTest {
             assertFalse("leftover Zentri in '$value'", zentri.containsMatchIn(value))
         }
 
-        if (isPlay) {
+        if (isKrotri) {
             assertEquals("Krotri Auth", BuildConfig.BRAND_NAME)
             assertEquals("Auth", launcherLabel)
             assertEquals("Krotri Account", BuildConfig.IDENTITY_NAME)
@@ -59,10 +66,10 @@ class BrandTest {
             assertEquals("Krotri, built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             assertFalse("operatorLine must not claim a trade name", BuildConfig.OPERATOR_LINE.contains("trade name", ignoreCase = true))
             for (value in displayValues) {
-                assertFalse("Play flavor must not show Ky product name in '$value'", kyProductNames.containsMatchIn(value))
+                assertFalse("Krotri flavor (${BuildConfig.FLAVOR}) must not show Ky product name in '$value'", kyProductNames.containsMatchIn(value))
             }
-            assertTrue("Play offers Heather", "Heather" in themeNames)
-            assertFalse("Play does not offer Busnes", "Busnes" in themeNames)
+            assertTrue("Krotri offers Heather", "Heather" in themeNames)
+            assertFalse("Krotri does not offer Busnes", "Busnes" in themeNames)
         } else {
             assertEquals("KyAuth", BuildConfig.BRAND_NAME)
             assertEquals("KyAuth", launcherLabel)
@@ -70,10 +77,10 @@ class BrandTest {
             assertEquals("KyPost", BuildConfig.MAIL_NAME)
             assertEquals("Built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             for (value in displayValues) {
-                assertFalse("non-Play flavor (${BuildConfig.FLAVOR}) must not show Krotri in '$value'", krotri.containsMatchIn(value))
+                assertFalse("Ky flavor (${BuildConfig.FLAVOR}) must not show Krotri in '$value'", krotri.containsMatchIn(value))
             }
-            assertTrue("non-Play offers Busnes", "Busnes" in themeNames)
-            assertFalse("non-Play does not offer Heather", "Heather" in themeNames)
+            assertTrue("Ky offers Busnes", "Busnes" in themeNames)
+            assertFalse("Ky does not offer Heather", "Heather" in themeNames)
         }
     }
 
@@ -86,7 +93,7 @@ class BrandTest {
             BuildConfig.EULA_URL,
             BuildConfig.PRIVACY_URL,
         )
-        if (isPlay) {
+        if (isKrotri) {
             assertEquals(
                 listOf(
                     "https://id.krotri.app",
@@ -122,7 +129,9 @@ class BrandTest {
             "\"KyAuthMessagingService\"",
         )
         val literal = Regex(""""(?:[^"\\\n]|\\.)*"""")
-        val sources = listOf("src/main", "src/gms", "src/fdroid").flatMap { File(it).walkTopDown().filter { f -> f.extension == "kt" }.toList() }
+        val sources = listOf("src/main", "src/gms", "src/fdroid", "src/krotri", "src/ky")
+            .map(::File).filter { it.exists() }
+            .flatMap { it.walkTopDown().filter { f -> f.extension == "kt" }.toList() }
         assertTrue(sources.size > 20)
         val offenders = sources.flatMap { f ->
             f.readLines().withIndex().filterNot { (_, l) -> l.trimStart().startsWith("//") || l.trimStart().startsWith("*") || l.trimStart().startsWith("/*") }

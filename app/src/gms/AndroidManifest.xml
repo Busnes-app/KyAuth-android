@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Firebase's manifest surface, merged into play and github only; fdroid has no such class. -->
+<!-- Firebase's manifest surface, merged into play only; non-Play channels have no such class. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <!-- No Firebase installation or token until the user pairs over FCM: see PushTokenProvider. -->

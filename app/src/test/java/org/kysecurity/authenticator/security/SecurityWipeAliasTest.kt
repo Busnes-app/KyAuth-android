@@ -68,7 +68,7 @@ class SecurityWipeAliasTest {
 
     @Test
     fun `app sources only call deleteSharedPreferences for retired legacy files`() {
-        val appRoots = listOf("src/main", "src/gms", "src/fdroid").map(::File).filter { it.exists() }
+        val appRoots = listOf("src/main", "src/gms", "src/fdroid", "src/krotri", "src/ky").map(::File).filter { it.exists() }
         val sources = appRoots.flatMap { root -> root.walkTopDown().filter { it.extension == "kt" }.toList() }
         assertTrue("no app sources found from ${File("").absolutePath}", sources.isNotEmpty())
         val callers = sources.filter { "deleteSharedPreferences(" in it.readText() }

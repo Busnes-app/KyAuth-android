@@ -2,14 +2,14 @@
 
 [Product overview](../README.md) · [Security](../SECURITY.md) · [F-Droid](f-droid.md)
 
-A KyAuth GitHub release carries two APKs, `kyauth-vX.Y.Z-github.apk` and
-`kyauth-vX.Y.Z-fdroid.apk`, and a `SHA256SUMS` file. This page shows how to check that an APK was
-signed with KyAuth's release key, that this repository's release workflow built it from the tagged
-commit, and how to rebuild it from source and compare.
+A KyAuth GitHub release carries three APKs — `krotri-auth-vX.Y.Z-github.apk`,
+`krotri-auth-vX.Y.Z-fdroid.apk`, and `kyauth-vX.Y.Z-fdroid.apk` — and a `SHA256SUMS` file. This page
+shows how to check that an APK was signed with KyAuth's release key, that this repository's release
+workflow built it from the tagged commit, and how to rebuild it from source and compare.
 
 ## What is signed, and by whom
 
-- **The APK signature.** `release.yml` signs both APKs with the KyAuth release key (APK Signature
+- **The APK signature.** `release.yml` signs all three APKs with the KyAuth release key (APK Signature
   Scheme v2). Android checks this signature on install and refuses an update signed by a different
   key. The certificate is:
 
@@ -44,13 +44,13 @@ v=<release version, e.g. 0.5.0>
 gh release download v$v -R Busnes-app/KyAuth-android && sha256sum -c SHA256SUMS
 
 # 1. Signed with the KyAuth release key. Must print the SHA-256 above, once per APK.
-for apk in kyauth-v$v-github.apk kyauth-v$v-fdroid.apk; do
+for apk in krotri-auth-v$v-github.apk krotri-auth-v$v-fdroid.apk kyauth-v$v-fdroid.apk; do
   apksigner verify --print-certs "$apk" | grep 'certificate SHA-256 digest'
 done
 
 # 2. Built by release.yml at tag v$v, from the commit that tag points at.
 sha=$(gh api repos/Busnes-app/KyAuth-android/commits/refs/tags/v$v --jq .sha)
-for apk in kyauth-v$v-github.apk kyauth-v$v-fdroid.apk; do
+for apk in krotri-auth-v$v-github.apk krotri-auth-v$v-fdroid.apk kyauth-v$v-fdroid.apk; do
   [ "$(gh attestation verify "$apk" --repo Busnes-app/KyAuth-android \
        --cert-identity https://github.com/Busnes-app/KyAuth-android/.github/workflows/release.yml@refs/tags/v$v \
        --format json --jq '.[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit')" = "$sha" ] \
@@ -76,9 +76,9 @@ Android Gradle plugin records the commit in `META-INF/version-control-info.textp
 ```bash
 v=<release version>
 git clone --branch v$v https://github.com/Busnes-app/KyAuth-android.git kyauth-v$v && cd kyauth-v$v
-./gradlew assembleFdroidRelease      # no signing secrets set, so the APK is unsigned
+./gradlew assembleKyFdroidRelease    # no signing secrets set, so the APK is unsigned
 cd .. && mkdir built published
-unzip -q -d built kyauth-v$v/app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk
+unzip -q -d built kyauth-v$v/app/build/outputs/apk/kyFdroid/release/app-ky-fdroid-release-unsigned.apk
 unzip -q -d published kyauth-v$v-fdroid.apk
 diff -r built published && echo "identical contents"
 ```

@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
 # Capture per-brand screen gallery from the app's offline demo mode on a running emulator.
-# Usage: scripts/capture-screenshots.sh <emulator-serial> <Play|Github|Fdroid> [output-dir]
+# Usage: scripts/capture-screenshots.sh <emulator-serial> <KrotriPlay|KrotriGithub|KrotriFdroid|KyFdroid> [output-dir]
 # Note: Demo mode ticks TOTP countdowns every 1 s on the Vault tab, which prevents `uiautomator dump`
 # from reaching idle while Vault is open. Use `uiautomator dump` on static screens (Enrollment,
 # Manual dialog, Settings, Theme picker, About, Lock) and a computed tap to jump from Vault to Settings.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 serial=${1:-${ANDROID_SERIAL:-}}
-channel=${2:-Play}
+variant=${2:-KrotriPlay}
 case $serial in emulator-*) ;; *) echo 'Name one disposable emulator (emulator-NNNN).' >&2; exit 1 ;; esac
-case $channel in
-    Play)          brand=krotri; brand_file="$ROOT/app/brand-build-krotri.json"; expected_theme="Heather" ;;
-    Github|Fdroid) brand=ky;     brand_file="$ROOT/app/brand-build.json";        expected_theme="Busnes" ;;
-    *) echo 'Channel must be Play, Github or Fdroid.' >&2; exit 1 ;;
+case $variant in
+    KrotriPlay)   brand=krotri; channel=play;   brand_file="$ROOT/app/brand-build-krotri.json"; expected_theme="Heather" ;;
+    KrotriGithub) brand=krotri; channel=github; brand_file="$ROOT/app/brand-build-krotri.json"; expected_theme="Heather" ;;
+    KrotriFdroid) brand=krotri; channel=fdroid; brand_file="$ROOT/app/brand-build-krotri.json"; expected_theme="Heather" ;;
+    KyFdroid)     brand=ky;     channel=fdroid; brand_file="$ROOT/app/brand-build.json";        expected_theme="Busnes" ;;
+    *) echo 'Variant must be KrotriPlay, KrotriGithub, KrotriFdroid or KyFdroid.' >&2; exit 1 ;;
 esac
+flavor=${variant,}
 out=${3:-"$ROOT/build/screenshots/$brand"}
 pkg="org.kysecurity.authenticator"
-apk="$ROOT/app/build/outputs/apk/${channel,,}/debug/app-${channel,,}-debug.apk"
+apk="$ROOT/app/build/outputs/apk/$flavor/debug/app-$brand-$channel-debug.apk"
 [ -f "$apk" ] || { echo "Debug APK not found: $apk" >&2; exit 1; }
 
 operator_line=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["strings"]["operatorLine"])' "$brand_file")

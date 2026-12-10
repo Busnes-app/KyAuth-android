@@ -10,7 +10,7 @@ Approve or deny a Krotri Account request and match the browser's two-digit numbe
 
 ## Delivery and suite sign-on
 
-On Play and GitHub builds, **Settings → Sign-in request delivery** switches between Firebase and UnifiedPush. A private-network distributor needs the explicit server opt-in documented in the product reference. Supported suite apps use the Android account sign-on service, with authentication for each sign-in.
+On Google Play builds, **Settings → Sign-in request delivery** switches between Firebase and UnifiedPush; GitHub and F-Droid builds use UnifiedPush only. A private-network distributor needs the explicit server opt-in documented in the product reference. Supported suite apps use the Android account sign-on service, with authentication for each sign-in.
 
 ## Device changes
 

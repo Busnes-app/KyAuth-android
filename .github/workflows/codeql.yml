@@ -36,8 +36,13 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: 17
-          cache: gradle
+          java-version: 25
+      # Caches are written from main only; PRs and merge groups read them.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Tune Gradle HTTP retries for CI
+        run: mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}" && printf 'systemProp.org.gradle.internal.repository.max.tentatives=6\nsystemProp.org.gradle.internal.repository.initial.backoff=2000\n' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: java-kotlin

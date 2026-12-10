@@ -42,6 +42,13 @@ Builds:
     subdir: app
     gradle:
       - fdroid
+  # Releases after the brand × channel flavor split build the `kyFdroid` variant:
+  # - versionName: 0.6.3
+  #   versionCode: 12
+  #   commit: v0.6.3
+  #   subdir: app
+  #   gradle:
+  #     - kyFdroid
 
 AllowedAPKSigningKeys: <signing certificate SHA-256 from the GitHub release notes, lowercase>
 

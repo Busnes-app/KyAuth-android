@@ -4,11 +4,12 @@ set -euo pipefail
 ulimit -c 0 # Disposable fixture private keys must not enter a core dump.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 serial=${1:-${ANDROID_SERIAL:-}}
-channel=${2:-Play}
+variant=${2:-KrotriPlay}
 scope=${3:-all}
 case $serial in emulator-*) ;; *) echo 'Name one disposable emulator (emulator-NNNN).' >&2; exit 1 ;; esac
 case $scope in all|tls) ;; *) echo 'Scope must be all or tls.' >&2; exit 1 ;; esac
-case $channel in Play|Github|Fdroid) ;; *) echo 'Channel must be Play, Github or Fdroid.' >&2; exit 1 ;; esac
+case $variant in KrotriPlay|KrotriGithub|KrotriFdroid|KyFdroid) ;; *) echo 'Variant must be KrotriPlay, KrotriGithub, KrotriFdroid or KyFdroid.' >&2; exit 1 ;; esac
+flavor=${variant,}
 case "$(adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r'):$(adb -s "$serial" shell getprop ro.boot.qemu | tr -d '\r')" in
     1:*|*:1) ;;
     *) echo 'A disposable emulator is required.' >&2; exit 1 ;;
@@ -52,7 +53,7 @@ control=${ports%% *}
 for port in $ports; do adb -s "$serial" reverse "tcp:$port" "tcp:$port" >/dev/null; done
 adb -s "$serial" logcat -c
 status=0
-set -- "$ROOT/gradlew" --no-daemon --max-workers=2 -p "$ROOT" "connected${channel}DebugAndroidTest" \
+set -- "$ROOT/gradlew" --no-daemon --max-workers=2 -p "$ROOT" "connected${variant}DebugAndroidTest" \
     "-PtlsFixtureDir=$work" \
     "-Pandroid.testInstrumentationRunnerArguments.tlsFixtureControl=$control"
 if [ "$scope" = tls ]; then
@@ -61,9 +62,9 @@ fi
 "$@" || status=$?
 if ! curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$control/stats" >"$work/fixture-stats.json"; then status=1; fi
 adb -s "$serial" logcat -d -s KyAuthTLS:I '*:S' >"$work/native-tls.log" || status=1
-reports="$ROOT/app/build/outputs/androidTest-results/connected/debug/flavors/${channel,,}"
+reports="$ROOT/app/build/outputs/androidTest-results/connected/debug/flavors/$flavor"
 if [ -d "$reports" ]; then cp -pR "$reports" "$work/android-test-results"; fi
 python3 "$ROOT/scripts/assert-native-tls.py" "$work" "$work/android-test-results" 2>&1 | tee "$work/native-tls-gate.txt" || status=1
-printf '{"channel":"%s","scope":"%s","serial":"%s"}\n' "$channel" "$scope" "$serial" >"$work/run-info.json"
+printf '{"variant":"%s","scope":"%s","serial":"%s"}\n' "$variant" "$scope" "$serial" >"$work/run-info.json"
 echo "Native TLS fixture evidence: $work"
 exit "$status"
