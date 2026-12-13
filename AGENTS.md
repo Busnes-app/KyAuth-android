@@ -257,6 +257,8 @@ Recorded so it is not mistaken for done:
 
 ## Product icon
 
+Use the Krotri Rookery mark (crow in a tree) on the right of the Play feature graphic. Keep the Auth shield beside the wordmark.
+
 App/launcher assets use the Busnes.app-site Systems stamp family. Regenerate platform sizes from the matching master in `../Busnes.app-site`; preserve resource names and adaptive foreground safe margins. Header and lock-screen artwork use `icons/kypost.png` as `kypost_hero`; launcher assets remain KyAuth.
 
 ## Release notes
