@@ -7,9 +7,9 @@ before submitting. See [App access](listing.md#app-access-for-play-review) for r
 ## Proposed Console answers
 
 - **Collects data** — Yes. Users can generate local one-time codes without an
-  account. Pairing, push, app sign-in and the Play QR scanner have additional data flows.
+  account. Pairing, push and app sign-in send data off the phone.
 - **Encrypted in transit** — Yes for app connections. Release server requests
-  require HTTPS. Firebase and ML Kit document transport encryption. Verify the
+  require HTTPS. Firebase documents transport encryption. Verify the
   configured UnifiedPush distributor separately.
 - **Account creation** — Auth pairs an existing account. It does not create one.
 - **Deletion** — Unpair requests device revocation and removes the local pairing.
@@ -21,8 +21,8 @@ before submitting. See [App access](listing.md#app-access-for-play-review) for r
 | Data type | Collection and purpose | When |
 | --- | --- | --- |
 | Personal info → User IDs | Account ID for pairing and sign-in, account management and app functionality | Optional, when pairing or using app sign-in |
-| Device or other IDs | Per-server installation ID, device name/model, public key and attestation, push endpoint or token, Firebase installation ID and scanner installation ID for app functionality and security | Pairing, push setup or scanning. Check SDK initialization on fresh and upgraded installs before confirming optionality |
-| App info and performance → Diagnostics | Scanner latency, configuration, errors and SDK device metadata for diagnostics and analytics | Scanner or SDK use. Check current Google disclosures |
+| Device or other IDs | Per-server installation ID, device name/model, public key and attestation, push endpoint or token, Firebase installation ID for app functionality and security | Pairing or push setup. Check SDK initialization on fresh and upgraded installs before confirming optionality |
+| App info and performance → Diagnostics | Review Firebase SDK metadata and diagnostics against current Google disclosures | Firebase use only. ZXing sends no scanner telemetry |
 | App activity → Other actions | Approval or denial and selected digits for sign-in and fraud prevention | Optional, when answering a request |
 
 Treat these as collected beyond ephemeral processing unless retention evidence
@@ -57,21 +57,22 @@ Source paths below are relative to `app/src/`.
   A trusted calling app receives an ID token and account name via Android.
 - **Local only.** TOTP entries, vault PIN and device private keys stay on the
   phone. Android handles biometric matching. Backup and device transfer are
-  disabled. The Play QR scanner returns a decoded value through Google Play
-  services. Review its diagnostics even though Auth has no camera permission.
+  disabled. ZXing processes camera images locally. Only Continue launches the scanner
+  after the notice. Pairing can send registration data derived from the decoded
+  code to the chosen server. TOTP setup data stays on the phone.
 
 ## Release manifest and submission checks
 
 The merged Play release manifest targets API 36 with minimum API 31. It requests
 internet, network state, notifications, wake lock, C2DM receive, biometric and
 fingerprint permissions and the app-specific dynamic receiver permission.
-It does not request camera, location, advertising ID or broad package visibility.
-Non-Play builds use a different scanner and request camera access.
+All channels declare camera permission for optional QR scanning. Manual entry
+works without it. No location, advertising ID or broad package visibility is requested.
 
 Before promotion, compare the signed Play build with this inventory. Confirm
 the Firebase sender/project and package signing restrictions with the operator.
 The [live policy](https://krotri.com/privacy.html#app-auth) names Krotri Auth and
-describes push tokens. Review Firebase installation IDs and scanner diagnostics
+describes push tokens. Review Firebase installation IDs and camera use
 with the policy owner before submission, including retention and deletion. Test
 local-only use, QR scanning, FCM pairing, reconnect,
 switching delivery service and last-device removal on hardware.
@@ -80,7 +81,6 @@ switching delivery service and last-device removal on hardware.
 
 - Play Data safety definitions: https://support.google.com/googleplay/android-developer/answer/10787469
 - Firebase Play data disclosure (FCM, Installations): https://firebase.google.com/docs/android/play-data-disclosure
-- ML Kit / Google code scanner data disclosure: https://developers.google.com/ml-kit/android-data-disclosure
 - Account deletion policy: https://support.google.com/googleplay/android-developer/answer/13327111
 - App access (reviewer credentials): https://support.google.com/googleplay/android-developer/answer/15748846
 - [Krotri privacy policy](https://krotri.com/privacy.html#app-auth)

@@ -2,6 +2,9 @@
 
 ## 0.6.2 — pending
 
+- Every build scans QR codes locally with ZXing. Read the notice before granting
+  camera access or use manual entry. Play users will see a new camera permission.
+
 - On Play, GitHub and Krotri’s F-Droid repository, KyAuth becomes **Krotri Auth**.
   Look for **Auth** on the home screen. The main F-Droid build keeps the KyAuth name.
   All channels retain the package ID and account type. Update through the same channel

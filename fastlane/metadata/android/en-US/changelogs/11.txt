@@ -1,3 +1,4 @@
 • Pair KyAuth with more than one KyIdentity server from Settings. Each sign-in request shows which account and server sent it.
 • Your existing pairing and one-time codes stay on this phone when you update. You may need to choose your account again in other apps.
 • Try demo now includes the lock screen.
+• QR scanning now explains camera access first. Scan on your phone or enter codes manually.

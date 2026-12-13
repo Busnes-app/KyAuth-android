@@ -78,6 +78,24 @@ class SignInFooterTest {
         }
     }
 
+    @Test fun bothScansRequireConfirmationAndCanBeCancelled() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            for (purpose in ScanPurpose.entries) {
+                scenario.onActivity { a ->
+                    MainActivity::class.java.getDeclaredMethod("confirmQrScan", ScanPurpose::class.java)
+                        .apply { isAccessible = true }.invoke(a, purpose)
+                    @Suppress("UNCHECKED_CAST")
+                    val dialog = (MainActivity::class.java.getDeclaredField("openDialogs")
+                        .apply { isAccessible = true }.get(a) as Set<AlertDialog>).single()
+                    assertEquals(a.getString(R.string.qr_camera_notice),
+                        dialog.findViewById<TextView>(android.R.id.message)?.text?.toString())
+                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+                }
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            }
+        }
+    }
+
     @Test fun onlyKyBuildsAskForAServerAddress() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { a ->

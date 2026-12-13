@@ -29,7 +29,7 @@ SIGN-IN APPROVALS
 • Answers go only to the server this phone is paired with.
 
 ONE-TIME CODES
-• Add accounts by scanning a QR code or typing the secret key, with an optional website and notes.
+• Scan a QR code or type the secret key. The scanner reads codes on your phone. Camera images are never saved or sent. You can add a website and notes.
 • Codes are generated on the phone and stored in an encrypted vault that opens only with your biometrics, screen lock or, if you set one, Krotri Auth's PIN.
 • Tap a code to copy it. The copy is marked sensitive and is cleared when the code expires, if it is still on the clipboard; after you switch apps, when you next return to Krotri Auth.
 

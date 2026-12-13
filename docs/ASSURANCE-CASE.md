@@ -108,8 +108,8 @@ KyAuth open. Both are inside every boundary here. Server-side issues belong to
 - **Complete mediation.** Each approval and each sign-on asks for its own biometric. The ID token
   is not cached (`customTokens`, no expiry returned).
 - **Economy of mechanism.** Platform APIs only: `HttpURLConnection`, `org.json`, the Android
-  Keystore, `javax.crypto`. Direct runtime dependencies are AndroidX, Material, Play code scanner
-  and Firebase Messaging (play and github builds only), zxing (fdroid only) and the UnifiedPush
+  Keystore, `javax.crypto`. Direct runtime dependencies are AndroidX, Material, ZXing,
+  Firebase Messaging (Play only) and the UnifiedPush
   connector (`app/build.gradle.kts`).
 - **Separation of privilege.** The vault key and the device signing key are separate Keystore keys,
   each bound to user authentication. Each KyIdentity pairing has its own device signing key and

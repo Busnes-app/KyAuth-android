@@ -131,7 +131,7 @@ android {
 
     // One applicationId for every variant: KyIdentity pins attestation to it, and the
     // org.kysecurity.identity account type can have only one owner on a device.
-    // Brand is decoupled from channel; only play carries Google/FCM/ML Kit dependencies.
+    // Brand is decoupled from channel; only play carries FCM dependencies.
     flavorDimensions += listOf("brand", "channel")
     productFlavors {
         create("krotri") {
@@ -167,7 +167,7 @@ android {
             getByName("debug").res.directories.add(fixture.resolve("res").path)
         }
         // Both: the Java source directories alone do not reach kotlinc for a flavor source set.
-        // Only Play carries Firebase/ML Kit; GitHub and F-Droid share the Google-free source set.
+        // Only Play carries Firebase; GitHub and F-Droid share the Google-free source set.
         getByName("play").apply {
             java.directories.add("src/gms/java")
             kotlin.directories.add("src/gms/java")
@@ -177,11 +177,6 @@ android {
         getByName("github").apply {
             java.directories.add("src/fdroid/java")
             kotlin.directories.add("src/fdroid/java")
-            manifest.srcFile("src/fdroid/AndroidManifest.xml")
-        }
-        getByName("testGithub").apply {
-            java.directories.add("src/testFdroid/java")
-            kotlin.directories.add("src/testFdroid/java")
         }
     }
 
@@ -223,12 +218,9 @@ androidComponents {
     }
 }
 
-// Google dependencies belong to the Play channel only; GitHub and F-Droid use ZXing.
+// Google dependencies belong to the Play channel only; all channels use ZXing.
 val gmsImplementation = configurations.create("gmsImplementation")
 configurations.named("playImplementation") { extendsFrom(gmsImplementation) }
-val fossImplementation = configurations.create("fossImplementation")
-configurations.named("githubImplementation") { extendsFrom(fossImplementation) }
-configurations.named("fdroidImplementation") { extendsFrom(fossImplementation) }
 
 dependencies {
     // AGP's lint tool resolves Guava 33.4.0, which has a published advisory. Tooling
@@ -238,9 +230,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("com.google.android.material:material:1.14.0")
     implementation("androidx.biometric:biometric:1.4.0")
-    gmsImplementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     gmsImplementation("com.google.firebase:firebase-messaging:26.0.2")
-    fossImplementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("org.unifiedpush.android:connector:3.3.6")
     // WebPush HKDF. Already shipped by the connector (runtime scope); same version, so no new code in the APK.
     implementation("com.google.crypto.tink:tink:1.24.0")

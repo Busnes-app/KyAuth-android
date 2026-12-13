@@ -442,7 +442,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 pairingError = null
                 error.text = ""
-                qrScanner.scan(ScanPurpose.PAIRING)
+                confirmQrScan(ScanPurpose.PAIRING)
             }
         }
         scannedPairing?.let { scanned ->
@@ -988,7 +988,7 @@ class MainActivity : AppCompatActivity() {
         val btnScan = primaryButton(getString(R.string.scan_qr)).apply {
             setOnClickListener {
                 dialog?.dismiss()
-                scanTotpQr()
+                confirmQrScan(ScanPurpose.TOTP)
             }
         }
         val btnManual = secondaryButton(getString(R.string.add_manually)).apply {
@@ -1010,7 +1010,14 @@ class MainActivity : AppCompatActivity() {
             .showKyDialog()
     }
 
-    private fun scanTotpQr() = qrScanner.scan(ScanPurpose.TOTP)
+    private fun confirmQrScan(purpose: ScanPurpose) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.qr_camera_title)
+            .setMessage(R.string.qr_camera_notice)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.qr_camera_continue) { _, _ -> qrScanner.scan(purpose) }
+            .showKyDialog()
+    }
 
     /**
      * A scan result can arrive in an activity recreated while the scanner was open, before

@@ -58,10 +58,10 @@ Unit tests and pairing success alone do not prove background delivery.
 
 | Build | Brand | Channel | Sign-in request delivery | QR scanner |
 |---|---|---|---|---|
-| `krotriPlay` | Krotri Auth | [Google Play](https://play.google.com/store/apps/details?id=org.kysecurity.authenticator) | Firebase (default) or UnifiedPush | Google Play services |
-| `krotriGithub` | Krotri Auth | GitHub releases | UnifiedPush only, no Google code | Built-in (zxing) |
-| `krotriFdroid` | Krotri Auth | Krotri F-Droid repo | UnifiedPush only, no Google code | Built-in (zxing) |
-| `kyFdroid` | KyAuth | Main F-Droid repo | UnifiedPush only, no Google code | Built-in (zxing) |
+| `krotriPlay` | Krotri Auth | [Google Play](https://play.google.com/store/apps/details?id=org.kysecurity.authenticator) | Firebase (default) or UnifiedPush | Built-in (ZXing) |
+| `krotriGithub` | Krotri Auth | GitHub releases | UnifiedPush only, no Google code | Built-in (ZXing) |
+| `krotriFdroid` | Krotri Auth | Krotri F-Droid repo | UnifiedPush only, no Google code | Built-in (ZXing) |
+| `kyFdroid` | KyAuth | Main F-Droid repo | UnifiedPush only, no Google code | Built-in (ZXing) |
 
 All four share one app ID (`org.kysecurity.authenticator`), so only one can be installed at a time.
 Play builds are re-signed by Google Play; GitHub and Krotri F-Droid APKs use the release key; main

@@ -50,20 +50,23 @@ jobs:
           bundleKrotriPlayRelease assembleKrotriPlayRelease assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyFdroidRelease
           -x lintVitalKrotriPlayRelease -x lintVitalKrotriGithubRelease -x lintVitalKrotriFdroidRelease -x lintVitalKyFdroidRelease
           compileKrotriPlayDebugAndroidTestSources compileKyFdroidDebugAndroidTestSources
-      - name: Non-Play builds carry no Google Play code and forbidden variants do not exist
+      - name: Check scanner, push dependencies and allowed variants
         run: |
-          for config in krotriGithubReleaseRuntimeClasspath krotriFdroidReleaseRuntimeClasspath kyFdroidReleaseRuntimeClasspath; do
+          for variant in krotriPlay krotriGithub krotriFdroid kyFdroid; do
+            config="${variant}ReleaseRuntimeClasspath"
             deps=$(./gradlew -q :app:dependencies --configuration "$config")
-            if grep -E 'com\.google\.(firebase|android\.gms|mlkit)' <<<"$deps"; then
+            grep -Fq 'com.journeyapps:zxing-android-embedded:' <<<"$deps"
+            if grep -E 'com\.google\.mlkit:|:play-services-code-scanner:|com\.android\.billingclient:' <<<"$deps"; then
+              echo "Unexpected scanner or billing dependency in $config" >&2
+              exit 1
+            fi
+            if [[ "$variant" == krotriPlay ]]; then
+              grep -Fq 'com.google.firebase:firebase-messaging:' <<<"$deps"
+            elif grep -E 'com\.google\.(firebase|android\.gms)' <<<"$deps"; then
               echo "Forbidden Google dependency in $config" >&2
               exit 1
             fi
           done
-          play_deps=$(./gradlew -q :app:dependencies --configuration krotriPlayReleaseRuntimeClasspath)
-          if ! grep -Eq 'com\.google\.(firebase|android\.gms|mlkit)' <<<"$play_deps"; then
-            echo "Control check failed: expected Google dependencies in krotriPlayReleaseRuntimeClasspath" >&2
-            exit 1
-          fi
           if find app/build/outputs/apk -maxdepth 2 \( -name 'kyPlay' -o -name 'kyGithub' \) | grep -q .; then
             echo "Forbidden kyPlay or kyGithub variant output exists" >&2
             exit 1
