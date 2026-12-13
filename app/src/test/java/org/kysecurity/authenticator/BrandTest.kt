@@ -8,7 +8,7 @@ import org.junit.Test
 import org.kysecurity.authenticator.signon.TrustedConsumers
 import java.io.File
 
-/** Brand and channel are orthogonal: krotri ships Krotri Auth (play, github, fdroid); ky ships KyAuth (fdroid). */
+/** Brand and channel are orthogonal: krotri ships Krotri Auth (play, github, fdroid); ky ships KyAuth (github, fdroid). */
 class BrandTest {
     private val isKrotri = BuildConfig.FLAVOR_brand == "krotri"
     private val isPlay = BuildConfig.FLAVOR_channel == "play"
@@ -21,7 +21,7 @@ class BrandTest {
     fun buildConfigMatchesBrandAndChannel() {
         assertTrue(
             "unexpected flavor ${BuildConfig.FLAVOR}",
-            BuildConfig.FLAVOR in setOf("krotriPlay", "krotriGithub", "krotriFdroid", "kyFdroid"),
+            BuildConfig.FLAVOR in setOf("krotriPlay", "krotriGithub", "krotriFdroid", "kyGithub", "kyFdroid"),
         )
         assertEquals("org.kysecurity.authenticator", BuildConfig.APPLICATION_ID)
         assertEquals(isPlay, BuildConfig.HAS_FCM)

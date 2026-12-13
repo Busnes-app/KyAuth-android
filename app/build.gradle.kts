@@ -31,7 +31,7 @@ val signingMaterial: Map<String, String>? = run {
 
 // Display names and defaults from ky-ui's generated brand-build files.
 // Brand is independent of distribution channel (owner decision, 2026-12-10):
-// krotri ships Krotri Auth (play, github, fdroid); ky ships KyAuth (fdroid only).
+// krotri ships Krotri Auth (play, github, fdroid); ky ships KyAuth (github, fdroid).
 // Refresh from ky-ui:
 //   `node <ky-ui>/scripts/brand.mjs > app/brand-build.json`
 //   `KY_BRAND=krotri node <ky-ui>/scripts/brand.mjs > app/brand-build-krotri.json`
@@ -206,13 +206,12 @@ android {
     }
 }
 
-// Only four brand × channel variants are shipped: krotriPlay, krotriGithub, krotriFdroid, kyFdroid.
-// kyPlay and kyGithub do not exist.
+// Only Krotri Auth ships on Google Play.
 androidComponents {
     beforeVariants { variant ->
         val brand = variant.productFlavors.firstOrNull { it.first == "brand" }?.second
         val channel = variant.productFlavors.firstOrNull { it.first == "channel" }?.second
-        if (brand == "ky" && channel != "fdroid") {
+        if (brand == "ky" && channel == "play") {
             variant.enable = false
         }
     }

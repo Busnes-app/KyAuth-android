@@ -2,7 +2,16 @@
 
 ## Choose a build
 
-Google Play builds support Firebase or UnifiedPush; GitHub and F-Droid builds carry no Google code and use UnifiedPush. All builds include ZXing. All Krotri Auth and KyAuth builds share one app ID and have different signing keys. Switching signer requires uninstalling and pairing again, so arrange TOTP recovery first.
+For a self-hosted server, choose **KyAuth** (`kyauth-v…-github.apk`) on
+[GitHub Releases](https://github.com/Busnes-app/KyAuth-android/releases).
+For a Krotri Account, choose **Krotri Auth** on Google Play or
+`krotri-auth-v…-github.apk` on GitHub.
+
+Google Play supports Firebase or UnifiedPush. GitHub and F-Droid use UnifiedPush.
+All builds use ZXing and share one app ID. Only one can be installed at a time.
+The GitHub APKs share a signing key. Google Play uses a different one.
+Stay on your current channel for updates. Before switching signers, arrange
+recovery for your one-time codes. You will need to uninstall and pair again.
 
 ## Pair
 

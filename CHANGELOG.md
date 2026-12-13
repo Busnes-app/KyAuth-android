@@ -5,8 +5,10 @@
 - Every build scans QR codes locally with ZXing. Read the notice before granting
   camera access or use manual entry. Play users will see a new camera permission.
 
-- On Play, GitHub and Krotri’s F-Droid repository, KyAuth becomes **Krotri Auth**.
-  Look for **Auth** on the home screen. The main F-Droid build keeps the KyAuth name.
+- GitHub releases offer separate **KyAuth** and **Krotri Auth** downloads.
+  Choose KyAuth for self-hosted servers or Krotri Auth for a Krotri Account.
+  Play and Krotri’s F-Droid build use **Auth** on the home screen.
+  The main F-Droid build keeps the KyAuth name.
   All channels retain the package ID and account type. Update through the same channel
   to keep your data. Uninstalling erases your one-time codes.
 - Pair more than one server from Settings. Each has its own device key, sign-in requests,

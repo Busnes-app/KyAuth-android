@@ -45,14 +45,14 @@ jobs:
       # Skip lintVital*Release because full lint*Debug already runs across every variant in this invocation.
       - run: >-
           ./gradlew
-          testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest
-          lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug
-          bundleKrotriPlayRelease assembleKrotriPlayRelease assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyFdroidRelease
-          -x lintVitalKrotriPlayRelease -x lintVitalKrotriGithubRelease -x lintVitalKrotriFdroidRelease -x lintVitalKyFdroidRelease
-          compileKrotriPlayDebugAndroidTestSources compileKyFdroidDebugAndroidTestSources
+          testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyGithubDebugUnitTest testKyFdroidDebugUnitTest
+          lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyGithubDebug lintKyFdroidDebug
+          bundleKrotriPlayRelease assembleKrotriPlayRelease assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyGithubRelease assembleKyFdroidRelease
+          -x lintVitalKrotriPlayRelease -x lintVitalKrotriGithubRelease -x lintVitalKrotriFdroidRelease -x lintVitalKyGithubRelease -x lintVitalKyFdroidRelease
+          compileKrotriPlayDebugAndroidTestSources compileKyGithubDebugAndroidTestSources compileKyFdroidDebugAndroidTestSources
       - name: Check scanner, push dependencies and allowed variants
         run: |
-          for variant in krotriPlay krotriGithub krotriFdroid kyFdroid; do
+          for variant in krotriPlay krotriGithub krotriFdroid kyGithub kyFdroid; do
             config="${variant}ReleaseRuntimeClasspath"
             deps=$(./gradlew -q :app:dependencies --configuration "$config")
             grep -Fq 'com.journeyapps:zxing-android-embedded:' <<<"$deps"
@@ -67,8 +67,8 @@ jobs:
               exit 1
             fi
           done
-          if find app/build/outputs/apk -maxdepth 2 \( -name 'kyPlay' -o -name 'kyGithub' \) | grep -q .; then
-            echo "Forbidden kyPlay or kyGithub variant output exists" >&2
+          if find app/build/outputs/apk -maxdepth 2 -name 'kyPlay' | grep -q .; then
+            echo "Forbidden kyPlay variant output exists" >&2
             exit 1
           fi
 

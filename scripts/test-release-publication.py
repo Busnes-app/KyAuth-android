@@ -55,6 +55,35 @@ class StoreNotesTest(unittest.TestCase):
             self.assertEqual(staged.read_text(), "Krotri notes")
 
 
+class ReleaseAssetsTest(unittest.TestCase):
+    def test_stage_both_brands_for_github_and_fdroid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            signer = root / "build-tools/fixture/apksigner"
+            signer.parent.mkdir(parents=True)
+            signer.write_text("#!/bin/sh\necho 'certificate SHA-256 digest: abc123'\n")
+            signer.chmod(0o755)
+            expected = {}
+            build = workflow_step("Build signed APKs and the Play bundle")
+            for brand, prefix in (("ky", "kyauth"), ("krotri", "krotri-auth")):
+                for channel in ("github", "fdroid"):
+                    variant = brand + channel.capitalize()
+                    self.assertIn(f"assemble{brand.capitalize()}{channel.capitalize()}Release", build)
+                    apk = root / f"app/build/outputs/apk/{variant}/release/app-{brand}-{channel}-release.apk"
+                    apk.parent.mkdir(parents=True)
+                    apk.write_text(variant)
+                    expected[f"{prefix}-v1-{channel}.apk"] = variant
+            env = dict(os.environ, ANDROID_HOME=directory, GITHUB_ENV=str(root / "env"),
+                       GITHUB_REF_NAME="v1")
+            subprocess.run(["bash", "-eo", "pipefail", "-c", workflow_step("Verify and stage")],
+                           cwd=root, env=env, check=True)
+            dist = root / "dist"
+            self.assertEqual({apk.name: apk.read_text() for apk in dist.glob("*.apk")}, expected)
+            sums = (dist / "SHA256SUMS").read_text().splitlines()
+            self.assertEqual({line.split()[1] for line in sums}, {"./" + name for name in expected})
+            subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=dist, check=True)
+
+
 class PublicationTest(unittest.TestCase):
     def run_publication(self, exists, upload_exit=0):
         with tempfile.TemporaryDirectory() as directory:

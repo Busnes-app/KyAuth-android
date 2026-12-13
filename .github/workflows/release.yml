@@ -45,7 +45,7 @@ jobs:
         run: |
           export KYAUTH_KEYSTORE="$RUNNER_TEMP/release.jks"
           base64 -d <<<"$KEYSTORE_BASE64" > "$KYAUTH_KEYSTORE"
-          ./gradlew assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyFdroidRelease bundleKrotriPlayRelease
+          ./gradlew assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyGithubRelease assembleKyFdroidRelease bundleKrotriPlayRelease
           rm "$KYAUTH_KEYSTORE"
       # An unsigned APK is named *-unsigned.apk, so a missing secret fails the copy; apksigner
       # proves the signature and prints the certificate digest for the notes.
@@ -56,6 +56,7 @@ jobs:
           mkdir dist
           cp "app/build/outputs/apk/krotriGithub/release/app-krotri-github-release.apk" "dist/krotri-auth-$GITHUB_REF_NAME-github.apk"
           cp "app/build/outputs/apk/krotriFdroid/release/app-krotri-fdroid-release.apk" "dist/krotri-auth-$GITHUB_REF_NAME-fdroid.apk"
+          cp "app/build/outputs/apk/kyGithub/release/app-ky-github-release.apk" "dist/kyauth-$GITHUB_REF_NAME-github.apk"
           cp "app/build/outputs/apk/kyFdroid/release/app-ky-fdroid-release.apk" "dist/kyauth-$GITHUB_REF_NAME-fdroid.apk"
           for apk in dist/*.apk; do "$apksigner" verify "$apk"; done
           digest=$("$apksigner" verify --print-certs dist/kyauth-"$GITHUB_REF_NAME"-fdroid.apk | grep -oP 'SHA-256 digest: \K\w+' | head -1)
