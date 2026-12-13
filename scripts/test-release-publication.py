@@ -10,9 +10,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def publication():
+def workflow_step(name):
     lines = (ROOT / ".github/workflows/release.yml").read_text().splitlines()
-    start = next(i for i, line in enumerate(lines) if line.strip() == "- name: Publish release")
+    start = next(i for i, line in enumerate(lines) if line.strip() == f"- name: {name}")
     start = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |") + 1
     script = []
     for line in lines[start:]:
@@ -20,6 +20,39 @@ def publication():
             break
         script.append(line[10:])
     return "\n".join(script)
+
+
+class StoreNotesTest(unittest.TestCase):
+    def test_stage_play_notes_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
+            (root / "app").mkdir()
+            (root / "app/build.gradle.kts").write_text("    versionCode = 123\n")
+            play = root / "store/play/en-US/changelogs/123.txt"
+            ky = root / "fastlane/metadata/android/en-US/changelogs/123.txt"
+            for path in (play, ky):
+                path.parent.mkdir(parents=True)
+            staged = root / "play/whatsnew/whatsnew-en-US"
+            script = workflow_step("Check both stores and stage Krotri Play notes")
+
+            def stage():
+                return subprocess.run(["bash", "-e", "-c", script], cwd=root,
+                                      capture_output=True, text=True)
+
+            ky.write_text("Ky notes")
+            self.assertNotEqual(stage().returncode, 0)
+            for invalid in ("  ", "x" * 501):
+                play.write_text(invalid)
+                self.assertNotEqual(stage().returncode, 0)
+            play.write_text("Krotri notes")
+            ky.unlink()
+            self.assertNotEqual(stage().returncode, 0)
+            self.assertFalse(staged.exists())
+            ky.write_text("Ky notes")
+            result = stage()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(staged.read_text(), "Krotri notes")
 
 
 class PublicationTest(unittest.TestCase):
@@ -50,7 +83,7 @@ sys.exit(3)
                        UPLOAD_EXIT=str(upload_exit), GITHUB_REF_NAME="v0.6.1",
                        TAG="v0.6.1", GITHUB_REPOSITORY="Busnes-app/fixture",
                        RUNNER_TEMP=str(work), DIGEST="0" * 64)
-            result = subprocess.run(["bash", "-e", "-c", publication()],
+            result = subprocess.run(["bash", "-e", "-c", workflow_step("Publish release")],
                                     cwd=work, env=env, capture_output=True, text=True)
             calls = [json.loads(line) for line in (work / "calls").read_text().splitlines()]
             return result, calls

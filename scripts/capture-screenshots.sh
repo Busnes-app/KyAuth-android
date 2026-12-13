@@ -176,8 +176,8 @@ print(settings_x, y1, y2, y3)
 }
 
 hide_keyboard() {
-    if adb_s shell dumpsys window windows | tr -d '\r' | grep -A 20 'InputMethod}' | grep -qE 'mViewVisibility=0x0|mHasSurface=true' \
-        || adb_s shell dumpsys input_method | tr -d '\r' | grep -qE 'mInputShown=true|mWindowVisible=true|mDecorViewVisible=true'; then
+    if adb_s shell dumpsys window windows | tr -d '\r' | grep -A 20 'InputMethod}' | grep -E 'mViewVisibility=0x0|mHasSurface=true' >/dev/null \
+        || adb_s shell dumpsys input_method | tr -d '\r' | grep -E 'mInputShown=true|mWindowVisible=true|mDecorViewVisible=true' >/dev/null; then
         adb_s shell input keyevent KEYCODE_BACK
         sleep 1
     fi

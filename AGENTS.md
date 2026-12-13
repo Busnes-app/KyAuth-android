@@ -175,7 +175,7 @@ Run unit tests, lint, the debug build, and compile device tests:
 ./gradlew testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest \
   lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug \
   assembleKrotriPlayDebug assembleKrotriGithubDebug assembleKrotriFdroidDebug assembleKyFdroidDebug \
-  assembleKrotriPlayRelease assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyFdroidRelease \
+  bundleKrotriPlayRelease assembleKrotriPlayRelease assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyFdroidRelease \
   compileKrotriPlayDebugAndroidTestSources compileKyFdroidDebugAndroidTestSources
 for cfg in krotriGithubReleaseRuntimeClasspath krotriFdroidReleaseRuntimeClasspath kyFdroidReleaseRuntimeClasspath; do
   ./gradlew -q :app:dependencies --configuration "$cfg" | grep -E 'com\.google\.(firebase|android\.gms|mlkit)'  # must print nothing
@@ -261,5 +261,8 @@ App/launcher assets use the Busnes.app-site Systems stamp family. Regenerate pla
 - `release.yml` attaches verified assets to an existing release without changing its notes or
   draft status; asset collisions fail without overwriting. A new release stays published.
   Verified distribution files are retained as `release-assets` for seven days before publication.
-- `python3 scripts/test-release-publication.py` exercises existing/new releases and collision
-  refusal through the actual publication shell block; Android CI runs it before Gradle.
+- For each version code, add separate English notes (1–500 characters) under
+  `store/play/en-US/changelogs/` for Krotri Auth and `fastlane/metadata/android/en-US/changelogs/`
+  for KyAuth. Name each file `<versionCode>.txt`. Only the Krotri notes go to Play.
+- Android CI runs `python3 scripts/release-notes.py` and `python3 scripts/test-release-publication.py`
+  before Gradle to check both listings, Play staging and GitHub publication behavior.

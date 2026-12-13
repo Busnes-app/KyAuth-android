@@ -7,6 +7,7 @@ Own the product's user manual and documentation workflow.
 ## Ownership
 
 - `src/` owns manual chapters; existing reference documents and plans retain their own scope.
+- `play-store/` owns Krotri Auth listing copy, reviewer instructions and the Play Data safety draft. [Qualification](play-store/qualification.md) covers signed builds and device checks.
 - Root README owns the product entry point; CONTRIBUTING.md and SECURITY.md own their policies.
 
 ## Local Contracts

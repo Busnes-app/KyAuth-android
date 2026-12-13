@@ -40,13 +40,14 @@ jobs:
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - run: scripts/check-no-binaries.sh
       - run: python3 scripts/test-release-publication.py
+      - run: python3 scripts/release-notes.py
       # Release APKs are unsigned here: the build signs only when the KYAUTH_* signing material exists.
       # Skip lintVital*Release because full lint*Debug already runs across every variant in this invocation.
       - run: >-
           ./gradlew
           testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest
           lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug
-          assembleKrotriPlayRelease assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyFdroidRelease
+          bundleKrotriPlayRelease assembleKrotriPlayRelease assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyFdroidRelease
           -x lintVitalKrotriPlayRelease -x lintVitalKrotriGithubRelease -x lintVitalKrotriFdroidRelease -x lintVitalKyFdroidRelease
           compileKrotriPlayDebugAndroidTestSources compileKyFdroidDebugAndroidTestSources
       - name: Non-Play builds carry no Google Play code and forbidden variants do not exist
