@@ -29,4 +29,4 @@ Own the product's user manual and documentation workflow.
 
 ## Child DOX Index
 
-None.
+- `agents/` owns relocated repository guidance that is too detailed for the root index.
