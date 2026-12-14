@@ -67,7 +67,7 @@ fun showAboutDialog(activity: Activity) {
         setTextColor(accentColor)
         setPadding(0, dp(12), 0, dp(4))
         setOnClickListener {
-            val uri = activity.getString(R.string.about_privacy_url).toUri()
+            val uri = BuildConfig.PRIVACY_URL.toUri()
             try {
                 activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
             } catch (_: ActivityNotFoundException) {
