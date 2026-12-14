@@ -1688,7 +1688,8 @@ class MainActivity : AppCompatActivity() {
                 primaryButton("Add ${BuildConfig.IDENTITY_NAME} server").apply {
                     setOnClickListener { requestPairing() }
                 },
-                fullWidthParams(),
+                // A blank line between it and the account's own Unpair button.
+                fullWidthParams(top = 24),
             )
             sections.add(pushDeliverySection())
         }
