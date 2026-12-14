@@ -85,7 +85,7 @@ class BrandTest {
     }
 
     @Test
-    fun onlyKrotriBuildsHaveTheServerAndLegalLinksBuiltIn() {
+    fun onlyKrotriBuildsHaveTheServerAndEulaBuiltIn() {
         val built = listOf(
             BuildConfig.IDENTITY_SERVER,
             BuildConfig.REVIEW_PAIR_URL,
@@ -105,7 +105,7 @@ class BrandTest {
                 built,
             )
         } else {
-            assertEquals(listOf("", "", "", "", ""), built)
+            assertEquals(listOf("", "", "", "", "https://busnes.app/privacy.html"), built)
         }
     }
 

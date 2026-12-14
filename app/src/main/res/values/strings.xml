@@ -30,7 +30,6 @@
     <string name="about_body">%1$s\n©%2$d - Licensed under the MIT License</string>
     <string name="about_license_label">MIT License</string>
     <string name="about_privacy">Privacy policy</string>
-    <string name="about_privacy_url" translatable="false">https://busnes.app/privacy.html</string>
     <string name="about_no_browser">No browser to open the link</string>
     <string name="totp_code_unavailable">Unavailable</string>
     <string name="totp_secret_too_short">This secret is too short. Set up two-step verification again with the account provider.</string>

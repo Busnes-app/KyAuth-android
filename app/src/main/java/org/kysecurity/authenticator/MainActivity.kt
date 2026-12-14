@@ -1681,12 +1681,16 @@ class MainActivity : AppCompatActivity() {
                 }, fullWidthParams())
             })
         } else {
-            store.accounts().forEach { sections.add(accountSection(it)) }
-            sections.add(settingsCard().apply {
-                addView(primaryButton("Add ${BuildConfig.IDENTITY_NAME} server").apply {
+            val accountCards = store.accounts().map { accountSection(it) }
+            sections.addAll(accountCards)
+            // In the last account's card, not a card of its own.
+            (accountCards.lastOrNull() ?: settingsCard().also(sections::add)).addView(
+                primaryButton("Add ${BuildConfig.IDENTITY_NAME} server").apply {
                     setOnClickListener { requestPairing() }
-                }, fullWidthParams())
-            })
+                },
+                // A blank line between it and the account's own Unpair button.
+                fullWidthParams(top = 12),
+            )
             sections.add(pushDeliverySection())
         }
 
@@ -1730,7 +1734,7 @@ class MainActivity : AppCompatActivity() {
         addAdaptiveCards(container, sections)
     }
 
-    private fun accountSection(account: PairedAccount): View {
+    private fun accountSection(account: PairedAccount): LinearLayout {
         val accountSection = settingsCard()
         accountSection.addView(title(serverName(account)))
         accountSection.addView(message("Server: ${account.serverUrl}\nDevice ID: ${account.deviceId}\nDevice Name: ${account.deviceName}\nUser ID: ${account.userId ?: "N/A"}"))
