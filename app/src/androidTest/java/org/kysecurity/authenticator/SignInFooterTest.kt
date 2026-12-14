@@ -10,8 +10,10 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.journeyapps.barcodescanner.ScanContract
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -76,6 +78,14 @@ class SignInFooterTest {
                 }
             }
         }
+    }
+
+    @Test fun installedScannerResolvesToPrivateCaptureActivity() {
+        val intent = ScanContract().createIntent(context, ChannelQrScanner.options())
+        val activity = checkNotNull(intent.resolveActivityInfo(context.packageManager, 0))
+        assertEquals(context.packageName, activity.packageName)
+        assertEquals(SecureCaptureActivity::class.java.name, activity.name)
+        assertFalse(activity.exported)
     }
 
     @Test fun bothScansRequireConfirmationAndCanBeCancelled() {
