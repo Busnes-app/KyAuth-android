@@ -10,8 +10,10 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.journeyapps.barcodescanner.ScanContract
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -74,6 +76,32 @@ class SignInFooterTest {
                     assertAboveNavigationBar(line)
                     if (krotri) assertTrue("links sit above the operator line", links.bottom <= line.top)
                 }
+            }
+        }
+    }
+
+    @Test fun installedScannerResolvesToPrivateCaptureActivity() {
+        val intent = ScanContract().createIntent(context, ChannelQrScanner.options())
+        val activity = checkNotNull(intent.resolveActivityInfo(context.packageManager, 0))
+        assertEquals(context.packageName, activity.packageName)
+        assertEquals(SecureCaptureActivity::class.java.name, activity.name)
+        assertFalse(activity.exported)
+    }
+
+    @Test fun bothScansRequireConfirmationAndCanBeCancelled() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            for (purpose in ScanPurpose.entries) {
+                scenario.onActivity { a ->
+                    MainActivity::class.java.getDeclaredMethod("confirmQrScan", ScanPurpose::class.java)
+                        .apply { isAccessible = true }.invoke(a, purpose)
+                    @Suppress("UNCHECKED_CAST")
+                    val dialog = (MainActivity::class.java.getDeclaredField("openDialogs")
+                        .apply { isAccessible = true }.get(a) as Set<AlertDialog>).single()
+                    assertEquals(a.getString(R.string.qr_camera_notice),
+                        dialog.findViewById<TextView>(android.R.id.message)?.text?.toString())
+                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+                }
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             }
         }
     }

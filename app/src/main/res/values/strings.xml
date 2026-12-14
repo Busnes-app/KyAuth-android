@@ -80,4 +80,7 @@
     <string name="demo_exit">Exit demo</string>
     <string name="demo_push_received">Demo sign-in request received</string>
     <string name="demo_push_hint">Demo: the sign-in screen shows %1$s.</string>
+    <string name="qr_camera_title">Scan a QR code?</string>
+    <string name="qr_camera_notice">The scanner uses your camera to read QR codes on this device. Camera images are never saved or sent. Only scan codes from sources you trust.</string>
+    <string name="qr_camera_continue">Continue</string>
 </resources>

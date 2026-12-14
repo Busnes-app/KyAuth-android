@@ -8,7 +8,7 @@ variant=${2:-KrotriPlay}
 scope=${3:-all}
 case $serial in emulator-*) ;; *) echo 'Name one disposable emulator (emulator-NNNN).' >&2; exit 1 ;; esac
 case $scope in all|tls) ;; *) echo 'Scope must be all or tls.' >&2; exit 1 ;; esac
-case $variant in KrotriPlay|KrotriGithub|KrotriFdroid|KyFdroid) ;; *) echo 'Variant must be KrotriPlay, KrotriGithub, KrotriFdroid or KyFdroid.' >&2; exit 1 ;; esac
+case $variant in KrotriPlay|KrotriGithub|KrotriFdroid|KyGithub|KyFdroid) ;; *) echo 'Variant must be KrotriPlay, KrotriGithub, KrotriFdroid, KyGithub or KyFdroid.' >&2; exit 1 ;; esac
 flavor=${variant,}
 case "$(adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r'):$(adb -s "$serial" shell getprop ro.boot.qemu | tr -d '\r')" in
     1:*|*:1) ;;

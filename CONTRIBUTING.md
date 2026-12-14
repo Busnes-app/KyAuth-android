@@ -9,9 +9,9 @@ Use the Android SDK required by the build and JDK 17+ to start the wrapper. Grad
 Run the test suite and build the debug APK before you submit a change:
 
 ```bash
-./gradlew testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest \
-  lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug
-./gradlew assembleKrotriPlayDebug assembleKrotriGithubDebug assembleKrotriFdroidDebug assembleKyFdroidDebug
+./gradlew testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyGithubDebugUnitTest testKyFdroidDebugUnitTest \
+  lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyGithubDebug lintKyFdroidDebug
+./gradlew assembleKrotriPlayDebug assembleKrotriGithubDebug assembleKrotriFdroidDebug assembleKyGithubDebug assembleKyFdroidDebug
 ```
 
 ## Coding standard
@@ -24,7 +24,7 @@ check:
 | Standard | Enforced by |
 |---|---|
 | Kotlin compiles cleanly | `assemble*` and the unit-test tasks in the `verify` job of `.github/workflows/android.yml` |
-| Android Lint | `lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug` in the `verify` job. Lint errors fail the build; warnings are reported but do not |
+| Android Lint | `lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyGithubDebug lintKyFdroidDebug` in the `verify` job. Lint errors fail the build; warnings are reported but do not |
 | Common vulnerability patterns | CodeQL for Java/Kotlin, Go, Python and Actions (`.github/workflows/codeql.yml`) |
 | No Google code in non-Play builds | The `Non-Play builds carry no Google Play code and forbidden variants do not exist` step in the `build-and-test` job |
 

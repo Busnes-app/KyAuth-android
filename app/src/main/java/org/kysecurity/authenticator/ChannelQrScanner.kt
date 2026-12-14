@@ -6,7 +6,8 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
 /**
- * zxing, in its own activity. Call from onCreate: registerForActivityResult is refused once
+ * Play, GitHub and F-Droid all launch ZXing through [SecureCaptureActivity] in the main source set.
+ * Call from onCreate because registerForActivityResult is refused once
  * STARTED. The purpose is kept in saved state, because the activity that launched the scan may
  * be recreated before the result comes back.
  */

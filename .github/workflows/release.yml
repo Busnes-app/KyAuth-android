@@ -31,6 +31,11 @@ jobs:
         run: |
           name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           [[ "$GITHUB_REF_NAME" == "v$name" ]] || { echo "tag $GITHUB_REF_NAME != versionName $name"; exit 1; }
+      - name: Check both stores and stage Krotri Play notes
+        run: |
+          notes=$(python3 scripts/release-notes.py)
+          mkdir -p play/whatsnew
+          cp "$notes" play/whatsnew/whatsnew-en-US
       - name: Build signed APKs and the Play bundle
         env:
           KEYSTORE_BASE64: ${{ secrets.KYAUTH_KEYSTORE_BASE64 }}
@@ -40,7 +45,7 @@ jobs:
         run: |
           export KYAUTH_KEYSTORE="$RUNNER_TEMP/release.jks"
           base64 -d <<<"$KEYSTORE_BASE64" > "$KYAUTH_KEYSTORE"
-          ./gradlew assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyFdroidRelease bundleKrotriPlayRelease
+          ./gradlew assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyGithubRelease assembleKyFdroidRelease bundleKrotriPlayRelease
           rm "$KYAUTH_KEYSTORE"
       # An unsigned APK is named *-unsigned.apk, so a missing secret fails the copy; apksigner
       # proves the signature and prints the certificate digest for the notes.
@@ -51,6 +56,7 @@ jobs:
           mkdir dist
           cp "app/build/outputs/apk/krotriGithub/release/app-krotri-github-release.apk" "dist/krotri-auth-$GITHUB_REF_NAME-github.apk"
           cp "app/build/outputs/apk/krotriFdroid/release/app-krotri-fdroid-release.apk" "dist/krotri-auth-$GITHUB_REF_NAME-fdroid.apk"
+          cp "app/build/outputs/apk/kyGithub/release/app-ky-github-release.apk" "dist/kyauth-$GITHUB_REF_NAME-github.apk"
           cp "app/build/outputs/apk/kyFdroid/release/app-ky-fdroid-release.apk" "dist/kyauth-$GITHUB_REF_NAME-fdroid.apk"
           for apk in dist/*.apk; do "$apksigner" verify "$apk"; done
           digest=$("$apksigner" verify --print-certs dist/kyauth-"$GITHUB_REF_NAME"-fdroid.apk | grep -oP 'SHA-256 digest: \K\w+' | head -1)
@@ -62,10 +68,7 @@ jobs:
         run: |
           aab=app/build/outputs/bundle/krotriPlayRelease/app-krotri-play-release.aab
           jarsigner -verify "$aab" | grep -x 'jar verified.'
-          mkdir -p play/whatsnew
           cp "$aab" app/build/outputs/mapping/krotriPlayRelease/mapping.txt play/
-          code=$(grep -oP 'versionCode = \K\d+' app/build.gradle.kts)
-          cp "fastlane/metadata/android/en-US/changelogs/$code.txt" play/whatsnew/whatsnew-en-US
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: play-bundle
