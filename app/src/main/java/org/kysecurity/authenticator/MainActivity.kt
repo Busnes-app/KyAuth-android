@@ -1689,7 +1689,7 @@ class MainActivity : AppCompatActivity() {
                     setOnClickListener { requestPairing() }
                 },
                 // A blank line between it and the account's own Unpair button.
-                fullWidthParams(top = 24),
+                fullWidthParams(top = 12),
             )
             sections.add(pushDeliverySection())
         }
