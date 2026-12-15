@@ -318,7 +318,7 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 **Residual risks (accepted):**
 - **Removing the screen lock** permanently invalidates every Krotri Auth passkey on the phone. This is the only invalidation event; enrolling a biometric is not one. Recovery is through #436 §9.2's readiness rules and §8 here.
 - **Someone who holds the phone and knows its PIN** can use the passkey, as with every platform passkey, and can also add their own biometric without breaking it.
-- **The 'Can't verify' cases** marked unverified elsewhere in this spec (browser routing, AAGUID survival, de-Googled ROMs).
+- **Platform behaviour marked unverified** elsewhere in this spec: browser routing, AAGUID survival and de-Googled ROMs.
 
 ### 11.2 Automated tests
 
