@@ -151,14 +151,19 @@ Ceremony:
    - `user.id` equals the paired account's user ID. KyIdentity's user handle is the user ID (`internal/api/hosted_passkey.go:38`); `PairedAccount.userId`, `A/pairing/PairingStore.kt:15`. A pairing without a user ID gets no create entry.
 3. If `excludeCredentials` names a passkey Krotri Auth holds, it returns `InvalidStateError`. It never replaces silently.
 4. Krotri Auth generates the key with the attestation challenge and checks its security level (§5). It then shows one BiometricPrompt over a `Signature` for the new key. That single authenticated signature signs the link message (§7.2) and proves the key works. One touch for the whole enrolment.
-5. Krotri Auth stores a **pending** record (metadata plus the signed link proof) and returns the WebAuthn create response.
+5. Krotri Auth stores an `unlabelled` record (metadata plus the signed link proof) and returns the WebAuthn create response.
 6. The browser sends the response to KyIdentity. Krotri Auth cannot see whether that succeeded.
-7. **Confirmation:**
-   - Krotri Auth posts the stored link proof over `ServerTls`, at once and then with backoff on later app opens.
-   - KyIdentity answers `linked`, `unknown_credential` (registration never completed or was deleted) or `retry` (for example, attestation status unavailable).
-   - `linked` makes the record **active**.
-   - `unknown_credential` for a pending record, or no `linked` answer within 24 hours, deletes the key and record. A failed registration therefore leaves no orphan.
-   - Until active, the record is offered for sign-in anyway, because a successful registration whose link is merely delayed must still work.
+7. **Registration and labelling are separate.** The passkey is a usable credential from the moment the response is returned. The link only adds a label, so **no link outcome ever deletes a key.** Record states:
+   - `unlabelled`: the default. Always offered for sign-in.
+   - `linked`: KyIdentity accepted the link proof.
+   - `unlinked`: a durable state for servers with no link endpoint (self-hosted, AQ5) or a permanent refusal. Still offered for sign-in, indefinitely.
+   - `not-confirmed`: see the last bullet.
+
+   How Krotri Auth moves between them:
+   - It posts the stored link proof over `ServerTls`, then retries with backoff on later app opens while the answer is `retry` (for example, attestation status unavailable). Retries stop after 30 days; the record stays `unlabelled` and keeps working.
+   - A 404 from the link endpoint means `unlinked`.
+   - `unknown_credential` can arrive before the browser's registration has committed, so one answer proves nothing. Only `unknown_credential` on at least three attempts spread over at least 7 days, with no successful sign-in in between, makes the record `not-confirmed`. That shows "Krotri doesn't recognise this passkey" with a **Remove** button. The key is deleted only when the user taps Remove.
+   - Krotri Auth sets `last_used_at` whenever it returns an assertion. The browser alone sees whether the sign-in succeeded, but a sign-in the user completes shows up at KyIdentity, which records the passkey's own `last_used_at`.
 
 ### 6.2 Get (sign-in, step-up, 30-day re-sign-in)
 
@@ -173,14 +178,15 @@ Ceremony:
 
 - **In Krotri Auth:** Settings › Krotri passkey › Remove deletes the key and record locally. The user is told to remove the passkey in Krotri account settings too. Krotri Auth cannot delete a server credential and must not gain that power.
 - **Server-side deletion is not observable through ordinary sign-ins**, so reconciliation is explicit:
-  - (a) **WebAuthn credential signals.** When the browser forwards `signalUnknownCredential` / `signalAllAcceptedCredentials` from KyIdentity, Krotri Auth marks matching records orphaned. Browser support is **unverified**, so this is optional.
-  - (b) **"Check passkey" in Settings.** Krotri Auth re-posts the stored link proof; `unknown_credential` marks the record orphaned.
-  - An orphaned record is shown as "No longer accepted by Krotri" with Remove. It is never deleted silently: the server may simply have been unreachable.
-- **Unpair** (existing device-signed revoke, `A/pairing/DeviceRevokeClient.kt`, which proceeds locally even if the network call fails):
-  - deletes that pairing's passkey keys and records on the phone;
-  - **never deletes anything on KyIdentity by itself** (AQ4).
-  - KyIdentity marks the credential's link "device unpaired" and offers, in Settings, a normal step-up deletion of that passkey.
-  - Re-pairing the same phone creates a new device; the old credential's key is already gone, so the user removes it in Settings.
+  - (a) **WebAuthn credential signals.** When the browser forwards `signalUnknownCredential` / `signalAllAcceptedCredentials` from KyIdentity, Krotri Auth treats a matching unknown-credential signal like one `unknown_credential` answer (§6.1 step 7), never as a deletion. Browser support is **unverified**, so this is optional.
+  - (b) **"Check passkey" in Settings.** Krotri Auth re-posts the stored link proof; `unknown_credential` counts toward `not-confirmed` (§6.1 step 7).
+  - A `not-confirmed` record shows "Krotri doesn't recognise this passkey" with Remove. It is never deleted silently: the server may simply have been unreachable.
+- **Unpair** uses the existing device-signed revoke (`A/pairing/DeviceRevokeClient.kt:35-39`, outcomes `REVOKED`, `REQUIRED_FACTOR`, `FAILED`). It **never deletes a server credential** (AQ4). Per outcome:
+  - `REVOKED`: KyIdentity, in the same transaction as the revoke, sets `link_state = 'device_unpaired'` on credentials linked to that device. Krotri Auth deletes the pairing's passkey keys and records.
+  - `REQUIRED_FACTOR`: the server refused because this device is a required factor. The pairing stays and passkeys are kept, exactly as for push today.
+  - `FAILED` (offline or error) and the user unpairs locally anyway: Krotri Auth deletes the local keys and records. KyIdentity is not told, so its link stays `linked`. Settings shows the passkey with its device's last-seen time, and the user deletes it there with step-up.
+- **Re-pair with the same device ID.** `PairingStore.deviceIdentifier` is stable per server (`A/pairing/PairingStore.kt:40-45`), and KyIdentity upserts the device row on re-registration. KyIdentity therefore marks every credential linked to that device ID `device_unpaired` when the device re-registers with a new key. Old keys never survive a re-pair: pairing rotates and deletes them on the phone. New passkeys link again normally.
+- **Session termination vs credential removal.** Sign out everywhere, device revoke and push unpair end sessions and approvals. None of them removes a passkey. Removing a passkey is always its own step-up deletion in Settings (#436 §4.5 cascades from that deletion).
 
 ---
 
@@ -199,7 +205,7 @@ After a create, Krotri Auth sends KyIdentity:
 - a signature from the passkey key over `kyauth-passkey-link-v1\n{origin}\n{deviceId}\n{b64url(credentialId)}`.
 
 KyIdentity accepts the link only if all of these hold:
-1. The chain verifies with the existing verifier (`internal/attest`), pinned to `org.kysecurity.authenticator` and its signing digests, at `tee` or `strongbox`. **Current revocation status is required for linking.** If the status feed is disabled, unavailable or stale, the answer is `retry` and the credential stays unlinked, even though the verifier can run without status elsewhere.
+1. The chain verifies with the existing verifier (`internal/attest`), pinned to `org.kysecurity.authenticator` and its signing digests, at `tee` or `strongbox`. **Current revocation status is required for linking**, through a dedicated check that is stricter than the shared verifier. The shared verifier treats a disabled feed as known-good and accepts a list up to three `max-age` periods old (`internal/attest/status.go:72-90`). The link check requires the feed to be **enabled** and its last successful load to be within one `max-age`. Otherwise it answers `retry`, and the credential stays as it is.
 2. The attested challenge matches this origin, device and credential.
 3. The leaf public key equals the SPKI stored for `credentialId`.
 4. The signature verifies under that SPKI.
@@ -273,11 +279,11 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 
 | Threat | Mitigation |
 |---|---|
-| Phishing site asks for the Krotri passkey | The browser binds the origin; Krotri Auth also requires origin `https://<rpId>` and an RP ID equal to the paired host. A look-alike domain matches nothing. |
+| Phishing site asks for the Krotri passkey | The browser binds the origin; Krotri Auth also requires the exact paired origin and an RP ID equal to the paired host. A look-alike domain matches nothing. |
 | Malicious app claims to be a browser and supplies a false origin or `clientDataHash` | Callers must be allow-listed browsers pinned by package and certificate. Native callers are refused at launch. |
 | Malicious app calls the provider service directly | Only the system can bind it (`BIND_CREDENTIAL_PROVIDER_SERVICE`). The activity is not exported to other apps' intents. It runs only from a Credential Manager pending intent. |
 | Thief has the phone but not the screen lock | Every signature needs strong biometric or device credential. The key also needs an unlocked device. |
-| Thief has the phone and knows the screen lock | Same boundary as any platform passkey (#436 §9.1). Response: delete the passkey or unpair the device from another sign-in, or sign out everywhere. That cascades through #436 §4.5. |
+| Thief has the phone and knows the screen lock | Same boundary as any platform passkey (#436 §9.1). Response from another sign-in: **delete the passkey** (step-up; cascades through #436 §4.5), and separately unpair the device to stop push approvals. Signing out everywhere ends sessions but does not remove the passkey. |
 | Malware extracts the key | The key is non-exportable in StrongBox/TEE. Malware with root on an unlocked phone can still request signatures while the user authenticates. This is out of scope, as for every Android authenticator. |
 | Cloned or replayed credential | `BE=0` plus a strictly increasing counter means KyIdentity refuses regressions. A clone needs the hardware key. |
 | Device without secure hardware | Creation fails closed. There is no software key. |
@@ -298,16 +304,17 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 - Demo mode returns empty responses.
 - Ceremony checks (§6.0, §6.1 step 2): wrong-length hash, missing ES256, `user.id` not the paired user, and an `allowCredentials` list that excludes ours are all refused before a prompt. The final activity refuses a tampered pending intent. The origin with a non-default port matches only the exact port.
 - Counter reservation: concurrent assertions never reuse a value; a simulated crash after reservation skips a value.
-- Lifecycle: a pending record becomes active on `linked`; `unknown_credential` or 24 h without `linked` deletes it; orphan marking from signals and from Check passkey; unpair deletes local keys and sends no server deletion.
+- Lifecycle: no link outcome deletes a key. `linked`, `unlinked` (404) and `retry` transitions are covered. A single early `unknown_credential` changes nothing; three over 7 days with no sign-in make the record `not-confirmed`, and only the user's Remove deletes it. An `unlinked` passkey still signs in after 30 days. Unpair `REVOKED`, `REQUIRED_FACTOR` and `FAILED` outcomes are covered, and unpair sends no server deletion.
 
-**Krotri Auth (instrumented, `compilePlayDebugAndroidTestSources` plus device runs):**
+**Krotri Auth (instrumented, the brand-qualified `compile…AndroidTestSources` tasks in `AGENTS.md` plus device runs):**
 - Key generation tries StrongBox, then TEE; `KeyInfo` security level is checked; a software key is refused; the key is not exportable; per-use authentication is required; removing the screen lock invalidates the key and the passkey shows as broken.
 - Listing works with the app locked and never unwraps `VaultKek`.
 - Wipe and unpair delete keys and records.
 
 **KyIdentity (Go, SQLite and PostgreSQL):**
 - `TestAuthPasskeyLinkAcceptsAttestedCredential`, plus refusals: wrong package, wrong digest, software level, challenge mismatch, SPKI mismatch, bad signature, other user's credential, inactive pairing, a credential linked to another device, a revoked attestation status, and `retry` when the status feed is disabled or stale.
-- `TestUnpairNeverDeletesPasskey`: device-signed and administrative unpair mark the link `device_unpaired` and leave the credential.
+- `TestUnpairNeverDeletesPasskey`: device-signed and administrative unpair mark the link `device_unpaired` in the revoke transaction and leave the credential; re-registration of the same device ID marks its linked credentials `device_unpaired`.
+- `TestAuthPasskeyLinkNeedsFreshEnabledStatus`: a disabled feed, or a list older than one `max-age`, answers `retry`.
 - `TestLinkedAndUnlinkedPasskeysResetAlike`: password-reset eligibility is identical for linked and unlinked UV passkeys, and push or AccountManager sign-on never qualifies.
 - `TestPhoneLossRecoveryEndToEnd`: password account with push, TOTP and a Krotri Auth passkey all on one lost phone, plus confirmed codes: it recovers through a recovery code, enrols a replacement and deletes the old credentials. Repeat for a passwordless account with a second passkey.
 - `TestProviderLabelGrantsNoAuthority`: sign-in, step-up, recovery and #425 admission give identical results with and without `provider`.
@@ -316,7 +323,7 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 
 ### 11.3 Device matrix (manual, recorded as evidence)
 
-- **An Android 14 Moto G Play 2024**: create, sign in, cancel, wrong account, excluded credential, provider turned off, app locked, airplane-mode link retry, a registration the user abandons (pending record cleaned up), offline unpair then re-pair, screen-lock removal, unpair, wipe.
+- **An Android 14 Moto G Play 2024**: create, sign in, cancel, wrong account, excluded credential, provider turned off, app locked, airplane-mode link retry, a registration the user abandons (the record reaches `not-confirmed` and the user removes it), offline unpair then re-pair, screen-lock removal, unpair, wipe.
 - **Browsers:** Chrome, Firefox and at least one other Wave 3 allow-listed browser. Record which ones route to Krotri Auth.
 - **Android 12 and 13 emulators:** no provider entry; Settings shows the version line; push and TOTP unaffected.
 - **A StrongBox phone and a TEE-only phone:** the backing label matches the attestation.
@@ -356,7 +363,7 @@ Nothing in §11.3 counts as proven until observed and recorded.
 
 | # | Repo | Scope | Estimate |
 |---|---|---|---|
-| P1 | `KyAuth-android` | Provider service and activity (API 34+); §6.0 checks in both steps; per-credential Keystore keys with attestation and a security-level check; counter reservation; pending/active/orphaned lifecycle with link retry, signals and Check passkey; encoders with shared vectors; Settings rows and the Android 12–13 line; demo-mode guard; wipe/unpair cleanup; manifest; JVM and instrumented tests; `docs/agents/product-contract.md` update | ~2,000 LOC, 5–6 days |
+| P1 | `KyAuth-android` | Provider service and activity (API 34+); §6.0 checks in both steps; per-credential Keystore keys with attestation and a security-level check; counter reservation; unlabelled/linked/unlinked/not-confirmed lifecycle with link retry, signals and Check passkey (no automatic deletion); encoders with shared vectors; Settings rows and the Android 12–13 line; demo-mode guard; wipe/unpair cleanup; manifest; JVM and instrumented tests; `docs/agents/product-contract.md` update | ~2,000 LOC, 5–6 days |
 | P2 | `KyIdentity-server` | Migration (`provider`, `provider_backing`, `native_device_id`, `link_state`; `aaguid` comes from #436 F1); link endpoint over `internal/attest` with required current status; list labels and recommendation copy; unpair marking; Node dist rebuild; Go and Vitest tests on both databases, including phone-loss recovery | ~900 LOC, 2–2.5 days |
 | P3 | Device evidence | §11.3 matrix on hardware and emulators, including lifecycle and phone-loss runs; recorded evidence | 2–3 days |
 | **Total** | | | **~2,900 LOC, 9–11.5 worker-days** |
