@@ -193,6 +193,19 @@ Ceremony:
   - `REVOKED`: KyIdentity, in the same transaction as the revoke, sets `link_state = 'device_unpaired'` on credentials linked to that device. Krotri Auth deletes the pairing's passkey keys and records.
   - `REQUIRED_FACTOR`: the server refused because this device is a required factor. The pairing stays and passkeys are kept, exactly as for push today.
   - `FAILED` (an HTTP error **or** a transport failure, `A/pairing/DeviceRevokeClient.kt:29-38`) means the remote state is **unknown**: the revoke may have committed even though the response was lost. If the user unpairs locally anyway, Krotri Auth deletes the local keys and records. On the server the link is then either still `linked` or already `device_unpaired`; both are safe, because neither deletes the credential. Settings shows the passkey with its device's last-seen time, and the user deletes it there with step-up.
+- **Which events delete the local passkey key.** None of them deletes the server credential (AQ4).
+
+  | Event | Local passkey keys and records | Server link state | Counts toward #436 readiness |
+  |---|---|---|---|
+  | Unpair on the phone, revoke `REVOKED` | Deleted | `device_unpaired` | No |
+  | Unpair on the phone, revoke `FAILED`, user unpairs locally anyway | Deleted | Unknown: `linked` if the revoke never landed, `device_unpaired` if it did | Only while the server still says `linked` (KyIdentity cannot know the key is gone) |
+  | Unpair refused, `REQUIRED_FACTOR` | Kept (pairing stays) | Unchanged | Unchanged |
+  | Device unpaired from the KyIdentity devices page (administrator or user, phone not involved) | Kept; it keeps signing in | `device_unpaired` | No, until a re-pair and re-link |
+  | Re-pair (same server) | **Kept** (only the device signing key rotates) | `device_unpaired` until re-linked | No until re-linked, then yes |
+  | Local wipe (`SecurityWipe`, fifth wrong PIN) | Deleted (all pairings) | Unchanged until the device is unpaired at KyIdentity | Yes while `linked` |
+  | User taps Remove on a passkey | Deleted (that passkey) | Unchanged | Yes while `linked` |
+
+  Wherever the key is gone but the server still says `linked`, Settings at KyIdentity shows the device's last-seen time, and the user deletes the passkey there with step-up.
 - **Re-pair never deletes passkey keys.** Re-pair means pairing again with a server this phone is already paired to. Only the device signing key rotates: `DeviceSigningKey.regenerate`, `A/pairing/DeviceSigningKey.kt:89-116`. Every `kyauth-passkey-v2-<pairingId>-*` key and its record stay. This follows AQ4 and the never-delete rule.
   - **Same `pairingId`** (the normal case: `PairingStore.idFor` reuses the server's existing pairing id, `A/pairing/PairingStore.kt:62-66`): aliases are unchanged.
   - **New `pairingId`** (for example, a pairing from before per-server ids): Krotri Auth moves each record to the new id and keeps its alias, so no key is copied or re-created. The alias is a stable name, not a binding.
@@ -258,7 +271,8 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
    - Krotri Auth often holds the user's push approval, TOTP **and** passkey, so losing the phone can remove every factor at once. Counting factors per credential, or trusting a provider label, cannot detect that: registration completes before any link, and two factors can sit on the same phone.
    - The guard therefore uses only facts KyIdentity holds (#436 §9.2 item 5 is the contract; this is a summary):
      - **Password-holding accounts** (`hasNoPassword` false; guided OPAQUE accounts included): ready means a **confirmed** current recovery-code generation with **at least two unused codes**, plus a policy-permitted replacement method **with capacity**. TOTP always has capacity. WebAuthn has capacity only below 10 passkeys, because a recovery step-up cannot authorise a deletion. Two codes are needed because the phone-loss path spends one on the recovery sign-in and one on the step-up for the replacement enrolment. Enrolled factor counts never make an account ready.
-     - **Passwordless accounts:** ready means **two passkeys** while policy permits WebAuthn. Replacement also needs capacity: at most 9 passkeys, or delete the lost one first with an ordinary passkey step-up. That is redundancy only: both could be on this phone. So a Krotri Auth passkey on a passwordless account always prompts for a passkey **off this phone** (a security key or another device), or for adding a password.
+     - **Unpaired passkeys do not count.** A credential KyIdentity has marked `device_unpaired` (§6.3) is left out of the readiness count. That is a server-held fact, not a provider label, so the guard stays label-free (#436 §9.2 item 5, proof 25). For example, a passwordless account with one Krotri Auth passkey and one other passkey is ready. After a `REVOKED` unpair it is **not ready**: it has one counted passkey, so it is prompted to add another, and a deletion of the remaining one is refused.
+     - **Passwordless accounts:** ready means **two counted passkeys** while policy permits WebAuthn. Replacement also needs capacity: at most 9 passkeys, or delete the lost one first with an ordinary passkey step-up. That is redundancy only: both could be on this phone. So a Krotri Auth passkey on a passwordless account always prompts for a passkey **off this phone** (a security key or another device), or for adding a password.
    - The Krotri Auth offer and Settings show the readiness prompt whenever the account is not ready. They never block sign-in.
 3. **Replacement after loss:**
    - **Password accounts:** password plus one recovery code signs in. One more code authorises the step-up that enrols a replacement TOTP or passkey. The user then pairs the new phone and sets up a new Krotri Auth passkey with normal step-up, and finally deletes the lost phone's passkey and device.
@@ -342,6 +356,7 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 
 **KyIdentity (Go, SQLite and PostgreSQL):**
 - `TestAuthPasskeyLinkAcceptsAttestedCredential`, plus refusals: wrong package, wrong digest, software level, challenge mismatch, SPKI mismatch, bad signature, other user's credential, inactive pairing, a credential linked to another device, a revoked attestation status, and `retry` when the status feed is disabled or stale.
+- `TestUnpairedAuthPasskeyLeavesReadiness`: a passwordless account with one linked Krotri Auth passkey and one other passkey is ready; after a `REVOKED` unpair it is not ready, deleting the other passkey is refused, and sign-in with it still works; after re-pair and re-link it is ready again. This mirrors #436 proof 25.
 - `TestUnpairNeverDeletesPasskey`: device-signed and administrative unpair mark the link `device_unpaired` in the revoke transaction and leave the credential; re-registration of the same device ID marks its linked credentials `device_unpaired`.
 - `TestAuthPasskeyLinkNeedsFreshEnabledStatus`: a disabled feed, or a list older than one `max-age`, answers `retry`.
 - `TestAuthPasskeyLinkResponseContract`: the exact answer set (`linked`, `unknown_credential`, `retry`, refusal, 404 when not offered). `unknown_credential` is returned only for a verified chain plus a signature under the attested leaf key.
