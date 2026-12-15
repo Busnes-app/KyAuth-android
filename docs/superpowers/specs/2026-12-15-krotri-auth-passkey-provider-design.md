@@ -105,7 +105,7 @@ Each passkey is its own AndroidKeyStore key:
 |---|---|
 | Algorithm | P-256 ECDSA (`ES256`). KyIdentity already accepts ES256 (`internal/webauthn/webauthn.go:44`). ML-DSA-65 is not available in AndroidKeyStore; post-quantum passkeys are out of scope. |
 | Backing | `setIsStrongBoxBacked(true)` first, then TEE. After generation, Krotri Auth reads `KeyInfo.getSecurityLevel()` and accepts only `SECURITY_LEVEL_STRONGBOX` or `SECURITY_LEVEL_TRUSTED_ENVIRONMENT`; anything else deletes the key. **No software fallback:** if neither succeeds, creation fails with "This phone can't keep a passkey in secure hardware." This deliberately differs from `DeviceSigningKey`'s plain-key fallback (`A/pairing/DeviceSigningKey.kt:103-106`). |
-| User auth | `setUserAuthenticationRequired(true)`, `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG or AUTH_DEVICE_CREDENTIAL)`: one authentication per signature. |
+| User auth | `setUserAuthenticationRequired(true)`, `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG or AUTH_DEVICE_CREDENTIAL)`: one authentication per signature. `setInvalidatedByBiometricEnrollment(false)`: enrolling a new fingerprint or face does not invalidate the key (see Key invalidation below). |
 | Locked device | `setUnlockedDeviceRequired(true)`. |
 | Attestation | `setAttestationChallenge(SHA-256("kyauth-passkey-attest-v1|" + origin + "|" + deviceId + "|" + b64url(credentialId)))`; see §7. |
 | Alias | `kyauth-passkey-v2-<pairingId>-<b64url(credentialId)>`. This starts with `kyauth`, so `SecurityWipe` sweeps it. It never equals a name in `RemovedPasskey.ALIASES`, which are deleted on every start. A unit test pins both properties. |
@@ -117,7 +117,10 @@ Each passkey is its own AndroidKeyStore key:
 
 **AAGUID:** one fixed, newly generated AAGUID per brand (Krotri Auth, Ky Auth), recorded in this spec when implemented. It is self-asserted, so KyIdentity uses it **only for display**, never for trust (§7).
 
-**Key invalidation:** if the user removes the screen lock, Android permanently invalidates the key (`KeyPermanentlyInvalidatedException`). Krotri Auth then marks the passkey broken and offers to remove it; it never re-creates a key silently.
+**Key invalidation:** every passkey key is generated with **`setInvalidatedByBiometricEnrollment(false)`**. Android's default is `true`, which would permanently break every Krotri passkey whenever the user adds a fingerprint or face.
+- **Why:** the owner's top goal is no lockout. The keys also accept the device credential (PIN, pattern or password). Invalidating them on biometric enrolment would add little: anyone who knows the PIN can already use the key, and anyone who can add a biometric must know that PIN.
+- **What still invalidates a key:** removing the screen lock is the only event left that does, by design. Android then throws `KeyPermanentlyInvalidatedException` and the key is gone for good.
+- **What Krotri Auth does then:** it marks the passkey broken and offers to remove it. It never re-creates a key silently; the user sets up a new passkey with step-up, and recovery follows §8.
 
 **Vault isolation:** no passkey path touches `VaultKek`, the TOTP vault key or any keyring material. Sign-in uses the signature prompt (`A/security/VaultUnlockPrompt.kt:61-102`), the same path push approval uses, so a locked or broken TOTP vault never blocks sign-in.
 
@@ -309,7 +312,13 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 | Label used for authority | No decision reads `provider`. A test pins this. |
 | Locked app reveals that a passkey exists | Accepted. Only to an allow-listed browser on the paired RP ID. |
 | Circular lockout | No keyring dependency; recovery codes gate; no automatic server deletion (§8). |
+| Someone who knows the PIN adds their own fingerprint, then uses it | Accepted (`setInvalidatedByBiometricEnrollment(false)`). The PIN alone already unlocks the key, so this adds no access, and adding a biometric needs the PIN. Mitigation is the same as the row above. |
 | Old aliases resurrected | New alias family. `RemovedPasskey` keeps deleting the old names. A test pins that they never collide. |
+
+**Residual risks (accepted):**
+- **Removing the screen lock** permanently invalidates every Krotri Auth passkey on the phone. This is the only invalidation event; enrolling a biometric is not one. Recovery is through #436 §9.2's readiness rules and §8 here.
+- **Someone who holds the phone and knows its PIN** can use the passkey, as with every platform passkey, and can also add their own biometric without breaking it.
+- **The 'Can't verify' cases** marked unverified elsewhere in this spec (browser routing, AAGUID survival, de-Googled ROMs).
 
 ### 11.2 Automated tests
 
@@ -320,13 +329,14 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 - Link message and attestation challenge golden vectors, shared with KyIdentity.
 - Alias rules: prefix `kyauth`, never in `RemovedPasskey.ALIASES`.
 - Demo mode returns empty responses.
+- Key spec: `PasskeyKeySpecTest` builds the passkey `KeyGenParameterSpec` through the production builder and asserts `isInvalidatedByBiometricEnrollment() == false`, `isUserAuthenticationRequired()`, timeout 0 with strong biometric or device credential, `isUnlockedDeviceRequired()`, and EC P-256 sign-only. If the framework class is unavailable to the JVM, this runs as an instrumented test.
 - Ceremony checks (§6.0, §6.1 step 2): wrong-length hash, missing ES256, `user.id` not the paired user, and an `allowCredentials` list that excludes ours are all refused before a prompt. The final activity refuses a tampered pending intent. The origin with a non-default port matches only the exact port.
 - Counter reservation: concurrent assertions never reuse a value; a simulated crash after reservation skips a value.
 - Lifecycle: no link outcome deletes a key. `linked`, `unlinked` (404) and `retry` transitions are covered. A single early `unknown_credential` changes nothing; three over 7 days with no sign-in make the record `not-confirmed`, and only the user's Remove deletes it. An `unlinked` passkey still signs in after 30 days. Unpair `REVOKED`, `REQUIRED_FACTOR` and `FAILED` outcomes are covered, and unpair sends no server deletion. `not-confirmed` shows the warning, and clears on an assertion, a `linked` answer or Remove.
 - Re-pair: re-pairing with the same `pairingId` and with a new one deletes no `kyauth-passkey-v2-*` key and no record, and only the device signing key changes. The kept passkey signs in before and after re-link. A re-link proof sets `linked`. A skipped or failed re-link leaves the passkey `device_unpaired` and still usable. KyIdentity side: `TestAuthPasskeyRelinkAfterRepair` covers acceptance, and refuses a wrong SPKI, a bad signature, a stale `issuedAtMs`, another user's device, and a credential not in `device_unpaired`.
 
 **Krotri Auth (instrumented, the brand-qualified `compile…AndroidTestSources` tasks in `AGENTS.md` plus device runs):**
-- Key generation tries StrongBox, then TEE; `KeyInfo` security level is checked; a software key is refused; the key is not exportable; per-use authentication is required; removing the screen lock invalidates the key and the passkey shows as broken.
+- Key generation tries StrongBox, then TEE; `KeyInfo` security level is checked; a software key is refused; the key is not exportable; per-use authentication is required; removing the screen lock invalidates the key and the passkey shows as broken; the generated key's `KeyInfo.isInvalidatedByBiometricEnrollment()` is false.
 - Listing works with the app locked and never unwraps `VaultKek`.
 - Wipe and unpair delete keys and records.
 
@@ -345,6 +355,7 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 ### 11.3 Device matrix (manual, recorded as evidence)
 
 - **An Android 14 Moto G Play 2024**: create, sign in, cancel, wrong account, excluded credential, provider turned off, app locked, airplane-mode link retry, a registration the user abandons (the record reaches `not-confirmed` and the user removes it), offline unpair then re-pair, screen-lock removal, unpair, wipe.
+- **Biometric enrolment with biometric plus device credential (unverified until tested on real hardware):** on a phone with both a fingerprint and a PIN, create a passkey, then add a second fingerprint (and, where supported, a face). The passkey must still sign in by fingerprint and by PIN. Then remove the screen lock: the passkey must show as broken and offer Remove. Record the OEM, Android version and StrongBox/TEE backing for each run.
 - **Browsers:** Chrome, Firefox and at least one other Wave 3 allow-listed browser. Record which ones route to Krotri Auth.
 - **Android 12 and 13 emulators:** no provider entry; Settings shows the version line; push and TOTP unaffected.
 - **A StrongBox phone and a TEE-only phone:** the backing label matches the attestation.
