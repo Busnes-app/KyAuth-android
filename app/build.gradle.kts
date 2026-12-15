@@ -239,7 +239,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("com.google.android.material:material:1.14.0")
     implementation("androidx.biometric:biometric:1.4.0")
-    gmsImplementation("com.google.firebase:firebase-messaging:26.0.2")
+    gmsImplementation("com.google.firebase:firebase-messaging:26.0.3")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("org.unifiedpush.android:connector:3.3.6")
     // WebPush HKDF. Already shipped by the connector (runtime scope); same version, so no new code in the APK.
