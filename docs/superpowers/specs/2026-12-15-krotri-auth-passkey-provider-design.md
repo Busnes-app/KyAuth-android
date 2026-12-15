@@ -157,13 +157,18 @@ Ceremony:
    - `unlabelled`: the default. Always offered for sign-in.
    - `linked`: KyIdentity accepted the link proof.
    - `unlinked`: a durable state for servers with no link endpoint (self-hosted, owner AQ5) or a permanent refusal. Still offered for sign-in, indefinitely.
-   - `not-confirmed`: see the last bullet.
+   - `not-confirmed`: KyIdentity repeatedly did not recognise the credential (rules below). Still offered for sign-in.
+   - `device_unpaired` (server-side link state only): after a re-pair, until the passkey is re-linked (§6.3).
 
    How Krotri Auth moves between them:
    - It posts the stored link proof over `ServerTls`, then retries with backoff on later app opens while the answer is `retry` (for example, attestation status unavailable). Retries stop after 30 days; the record stays `unlabelled` and keeps working.
    - A 404 from the link endpoint means `unlinked`.
-   - `unknown_credential` can arrive before the browser's registration has committed, so one answer proves nothing. After one, Krotri Auth keeps retrying on app open, at most once a day. Only `unknown_credential` on at least three attempts spread over at least 7 days makes the record `not-confirmed`. Krotri Auth cannot see whether a sign-in succeeded, so returning **any** assertion clears the recorded `unknown_credential` answers. That errs toward keeping the passkey. That shows "Krotri doesn't recognise this passkey" with a **Remove** button. The key is deleted only when the user taps Remove.
-   - `not-confirmed` is advisory only. The passkey is still offered for sign-in, and returning an assertion moves it back to `unlabelled`.
+   - `unknown_credential` can arrive before the browser's registration has committed, so one answer proves nothing. After one, Krotri Auth keeps retrying on app open, at most once a day. The record becomes `not-confirmed` only after `unknown_credential` on at least three attempts spread over at least 7 days. Krotri Auth cannot see whether a sign-in succeeded, so returning **any** assertion clears the recorded `unknown_credential` answers; that errs toward keeping the passkey.
+   - **Entering `not-confirmed`** shows, in Krotri Auth Settings on that passkey's row, the warning "Krotri doesn't recognise this passkey" with a **Remove** button. The state is advisory only: the passkey is still offered for sign-in. The key is deleted only when the user taps Remove.
+   - **The warning clears**, and the record leaves `not-confirmed`, on the first of these:
+     - Krotri Auth returns an assertion with the passkey. The record goes back to `unlabelled`, and the recorded answers are cleared.
+     - A link or Check passkey post answers `linked`. The record becomes `linked`.
+     - The user taps Remove. The key and record are deleted.
 
 ### 6.2 Get (sign-in, step-up, 30-day re-sign-in)
 
@@ -185,7 +190,20 @@ Ceremony:
   - `REVOKED`: KyIdentity, in the same transaction as the revoke, sets `link_state = 'device_unpaired'` on credentials linked to that device. Krotri Auth deletes the pairing's passkey keys and records.
   - `REQUIRED_FACTOR`: the server refused because this device is a required factor. The pairing stays and passkeys are kept, exactly as for push today.
   - `FAILED` (an HTTP error **or** a transport failure, `A/pairing/DeviceRevokeClient.kt:29-38`) means the remote state is **unknown**: the revoke may have committed even though the response was lost. If the user unpairs locally anyway, Krotri Auth deletes the local keys and records. On the server the link is then either still `linked` or already `device_unpaired`; both are safe, because neither deletes the credential. Settings shows the passkey with its device's last-seen time, and the user deletes it there with step-up.
-- **Re-pair with the same device ID.** `PairingStore.deviceIdentifier` is stable per server (`A/pairing/PairingStore.kt:40-45`), and KyIdentity upserts the device row on re-registration. KyIdentity therefore marks every credential linked to that device ID `device_unpaired` when the device re-registers with a new key. Old keys never survive a re-pair: pairing rotates and deletes them on the phone. New passkeys link again normally.
+- **Re-pair never deletes passkey keys.** Re-pair means pairing again with a server this phone is already paired to. Only the device signing key rotates: `DeviceSigningKey.regenerate`, `A/pairing/DeviceSigningKey.kt:89-116`. Every `kyauth-passkey-v2-<pairingId>-*` key and its record stay. This follows AQ4 and the never-delete rule.
+  - **Same `pairingId`** (the normal case: `PairingStore.idFor` reuses the server's existing pairing id, `A/pairing/PairingStore.kt:62-66`): aliases are unchanged.
+  - **New `pairingId`** (for example, a pairing from before per-server ids): Krotri Auth moves each record to the new id and keeps its alias, so no key is copied or re-created. The alias is a stable name, not a binding.
+  - **Server side:** `PairingStore.deviceIdentifier` is stable per server (`A/pairing/PairingStore.kt:40-45`), and KyIdentity upserts the device row on re-registration. When the device re-registers with a new signing key, KyIdentity sets `link_state = 'device_unpaired'` on every credential linked to that device. Those passkeys keep working for sign-in.
+  - **Re-link.** After the re-pair succeeds, Krotri Auth proves possession of each kept passkey key and asks KyIdentity to re-link it. Each key needs its own per-use biometric; the user is asked once per passkey, normally one. The re-link proof is a signature from the passkey key over `kyauth-passkey-relink-v1\n{origin}\n{deviceId}\n{b64url(credentialId)}\n{issuedAtMs}`, sent with the key's original attestation chain.
+  - **What KyIdentity checks** before setting `linked` and the current `native_device_id`:
+    - the chain verifies as in §7.2;
+    - its leaf key equals the stored SPKI;
+    - the signature verifies under that key;
+    - `issuedAtMs` is within ±5 minutes;
+    - the credential and the re-registered device belong to the same user;
+    - the credential is currently `device_unpaired` for that device ID.
+  - **Not re-linked:** if the user skips the prompt or the post fails, the passkey stays `device_unpaired` on KyIdentity and keeps working. Krotri Auth offers "Re-link passkey" in Settings.
+  - **Not covered:** an explicit unpair (above) is not a re-pair; it removes that pairing's local passkeys.
 - **Session termination vs credential removal.** Sign out everywhere, device revoke and push unpair end sessions and approvals. None of them removes a passkey. Removing a passkey is always its own step-up deletion in Settings (#436 §4.5 cascades from that deletion).
 
 ---
@@ -304,7 +322,8 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 - Demo mode returns empty responses.
 - Ceremony checks (§6.0, §6.1 step 2): wrong-length hash, missing ES256, `user.id` not the paired user, and an `allowCredentials` list that excludes ours are all refused before a prompt. The final activity refuses a tampered pending intent. The origin with a non-default port matches only the exact port.
 - Counter reservation: concurrent assertions never reuse a value; a simulated crash after reservation skips a value.
-- Lifecycle: no link outcome deletes a key. `linked`, `unlinked` (404) and `retry` transitions are covered. A single early `unknown_credential` changes nothing; three over 7 days with no sign-in make the record `not-confirmed`, and only the user's Remove deletes it. An `unlinked` passkey still signs in after 30 days. Unpair `REVOKED`, `REQUIRED_FACTOR` and `FAILED` outcomes are covered, and unpair sends no server deletion.
+- Lifecycle: no link outcome deletes a key. `linked`, `unlinked` (404) and `retry` transitions are covered. A single early `unknown_credential` changes nothing; three over 7 days with no sign-in make the record `not-confirmed`, and only the user's Remove deletes it. An `unlinked` passkey still signs in after 30 days. Unpair `REVOKED`, `REQUIRED_FACTOR` and `FAILED` outcomes are covered, and unpair sends no server deletion. `not-confirmed` shows the warning, and clears on an assertion, a `linked` answer or Remove.
+- Re-pair: re-pairing with the same `pairingId` and with a new one deletes no `kyauth-passkey-v2-*` key and no record, and only the device signing key changes. The kept passkey signs in before and after re-link. A re-link proof sets `linked`. A skipped or failed re-link leaves the passkey `device_unpaired` and still usable. KyIdentity side: `TestAuthPasskeyRelinkAfterRepair` covers acceptance, and refuses a wrong SPKI, a bad signature, a stale `issuedAtMs`, another user's device, and a credential not in `device_unpaired`.
 
 **Krotri Auth (instrumented, the brand-qualified `compile…AndroidTestSources` tasks in `AGENTS.md` plus device runs):**
 - Key generation tries StrongBox, then TEE; `KeyInfo` security level is checked; a software key is refused; the key is not exportable; per-use authentication is required; removing the screen lock invalidates the key and the passkey shows as broken.
