@@ -69,6 +69,10 @@ for cfg in krotriGithubReleaseRuntimeClasspath krotriFdroidReleaseRuntimeClasspa
 done
 ```
 
+A UAT build for the owner's phone: `./gradlew -PauthStaging=true :app:assembleKrotriPlayDebug`. Only Krotri debug
+variants honour it; `IDENTITY_SERVER` becomes `https://id.staging.krotri.app` and the app ID stays
+`org.kysecurity.authenticator`, the only ID Firebase knows, so it installs in place over a debug build.
+
 Unit tests run on the JUnit Platform (JUnit 4 tests through the vintage engine) for
 `TotpUriParserFuzzTest`, a Jazzer `@FuzzTest` over the `otpauth://` QR parser. It is Java because
 OpenSSF Scorecard detects Jazzer only in `.java` files. A normal run replays its seeds in
