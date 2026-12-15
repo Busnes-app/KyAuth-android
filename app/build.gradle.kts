@@ -215,6 +215,16 @@ androidComponents {
             variant.enable = false
         }
     }
+    // -PauthStaging=true: a Krotri debug build that pairs with the UAT cell instead of production.
+    onVariants { variant ->
+        val brand = variant.productFlavors.firstOrNull { it.first == "brand" }?.second
+        if (brand == "krotri" && variant.buildType == "debug" && providers.gradleProperty("authStaging").orNull == "true") {
+            variant.buildConfigFields?.put(
+                "IDENTITY_SERVER",
+                com.android.build.api.variant.BuildConfigField("String", "\"https://id.staging.krotri.app\"", null),
+            )
+        }
+    }
 }
 
 // Google dependencies belong to the Play channel only; all channels use ZXing.
