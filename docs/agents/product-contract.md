@@ -63,7 +63,10 @@
   loses KyAuth's hardware-bound, phishing-resistant factor; users wanting one can register a
   passkey in another provider. Earlier builds held one: `RemovedPasskey.delete` runs on every
   `MainActivity` start and deletes its Keystore aliases and prefs files; `SecurityWipe` covers
-  the same names.
+  the same names. Planned (owner, 15 Dec 2026, KyIdentity #436 Q4): before launch, Krotri Auth
+  becomes an on-device passkey provider for the paired KyIdentity's RP ID only. It is recommended,
+  never required. Design: `docs/superpowers/specs/2026-12-15-krotri-auth-passkey-provider-design.md`.
+  This bullet remains the shipped contract until that build merges.
 - Foreground idle locking defaults to five minutes, configurable to 1/5/15/30/60 minutes in
   Settings. It uses elapsed realtime, includes dialog activity, and checks expiry before accepting
   new input. Background locking remains immediate. Lock generations reject stale asynchronous
