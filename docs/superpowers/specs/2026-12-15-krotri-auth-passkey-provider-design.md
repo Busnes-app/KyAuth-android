@@ -52,7 +52,7 @@ On Android 12–13, Krotri Auth cannot be a passkey provider (§3). Push approva
 | Backup disabled; data-extraction rules present | `app/src/main/AndroidManifest.xml:17-19` |
 | Local wipe sweeps every Keystore alias starting `kyauth`, `kysignon` or `kyidentity` | `A/security/SecurityWipe.kt:108-113` |
 | The removed passkey's exact aliases and prefs are deleted on every start | `A/security/RemovedPasskey.kt:12-24`, called at `A/MainActivity.kt:252` |
-| Prior art: a secure-element KyIdentity passkey provider existed and was removed on 11 Oct 2026 when Vaultwarden replaced KyPasswords | design `docs/superpowers/specs/2026-09-02-signon-passkey-secure-element-design.md`; removal commit `df9cdf2`; reason `docs/superpowers/specs/2026-10-06-vaultwarden-replaces-kypasswords.md`; product contract `AGENTS.md` ("KyAuth offers no passkey") |
+| Prior art: a secure-element KyIdentity passkey provider existed and was removed on 11 Oct 2026 when Vaultwarden replaced KyPasswords | design `docs/superpowers/specs/2026-09-02-signon-passkey-secure-element-design.md`; removal commit `df9cdf2`; reason `docs/superpowers/specs/2026-10-06-vaultwarden-replaces-kypasswords.md`; product contract `docs/agents/product-contract.md:59` ("KyAuth offers no passkey") |
 
 KyIdentity side:
 
@@ -87,11 +87,11 @@ What we reuse from the removed provider (`df9cdf2^`): the provider service skele
 
 **Recommendation: Krotri Auth serves exactly one RP ID per pairing: the host of the paired KyIdentity.** It does not act as a general passkey manager.
 
-- **Krotri brand:** `id.krotri.app` in production, and `id.staging.krotri.app` only in the `authStaging` debug build (`app/build.gradle.kts:218-227`).
+- **Krotri brand:** the paired host. In practice that is `id.krotri.app` in production, `id.staging.krotri.app` only in the `authStaging` debug build (`app/build.gradle.kts:218-227`), or the store-review server when the phone was paired with a review code (`A/pairing/ReviewPairing.kt:57-80`, `REVIEW_ORIGIN`).
 - **Ky brand:** the host of the user's paired self-hosted KyIdentity (`PairedAccount.serverUrl`). Nothing else.
 - **Routing predicate (single place):** `rpId == normalise(host(PairedAccount.serverUrl))`, exact match only. No parent or sibling domains. The removed provider used the same rule. With no pairing, the provider returns an empty response for every request.
 - **Why pairing is required (owner question AQ1):** pairing gives a locally held RP ID that a hostile site cannot choose. It also gives a `deviceId` to link the passkey to, and an unpair action that cleans up both sides.
-- **Callers:** only privileged browsers on Krotri Auth's compiled-in browser allow-list, pinned by package and signing-certificate SHA-256, matching the Wave 3 Custom Tabs list. Krotri Auth reads the web origin through the Credential Manager calling-app API, with that allow-list as the privileged-browser list. The origin must equal `https://<rpId>` exactly.
+- **Callers:** only privileged browsers on Krotri Auth's compiled-in browser allow-list, pinned by package and signing-certificate SHA-256, matching the Wave 3 Custom Tabs list. Krotri Auth reads the web origin through the Credential Manager calling-app API, with that allow-list as the privileged-browser list. The origin must equal the paired server's origin exactly: `MfaMessage.origin(PairedAccount.serverUrl)`, which keeps a non-default HTTPS port for self-hosted servers. Its host must equal the RP ID.
   - **Native app callers** (an app asking for a passkey for `id.krotri.app` on its own behalf) **are refused at launch.** Every Krotri app reaches KyIdentity through a Custom Tab, so this costs nothing and removes the asset-links path entirely.
 - **Other sites:** later, as a separate spec and council. Being a general passkey manager would put Krotri Auth in the business Krotri Vault already does, and would multiply its attack surface.
 
@@ -104,7 +104,7 @@ Each passkey is its own AndroidKeyStore key:
 | Property | Value |
 |---|---|
 | Algorithm | P-256 ECDSA (`ES256`). KyIdentity already accepts ES256 (`internal/webauthn/webauthn.go:44`). ML-DSA-65 is not available in AndroidKeyStore; post-quantum passkeys are out of scope. |
-| Backing | `setIsStrongBoxBacked(true)` first, then TEE. **No software fallback:** if neither succeeds, creation fails with "This phone can't keep a passkey in secure hardware." This deliberately differs from `DeviceSigningKey`'s plain-key fallback (`A/pairing/DeviceSigningKey.kt:103-106`). |
+| Backing | `setIsStrongBoxBacked(true)` first, then TEE. After generation, Krotri Auth reads `KeyInfo.getSecurityLevel()` and accepts only `SECURITY_LEVEL_STRONGBOX` or `SECURITY_LEVEL_TRUSTED_ENVIRONMENT`; anything else deletes the key. **No software fallback:** if neither succeeds, creation fails with "This phone can't keep a passkey in secure hardware." This deliberately differs from `DeviceSigningKey`'s plain-key fallback (`A/pairing/DeviceSigningKey.kt:103-106`). |
 | User auth | `setUserAuthenticationRequired(true)`, `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG or AUTH_DEVICE_CREDENTIAL)`: one authentication per signature. |
 | Locked device | `setUnlockedDeviceRequired(true)`. |
 | Attestation | `setAttestationChallenge(SHA-256("kyauth-passkey-attest-v1|" + origin + "|" + deviceId + "|" + b64url(credentialId)))`; see §7. |
@@ -113,9 +113,11 @@ Each passkey is its own AndroidKeyStore key:
 
 **Metadata store:** `passkeys` app-private preferences. Per credential it holds `pairingId`, `rpId`, `credentialId`, `userHandle`, `userName`, `signCount`, `backing` (`strongbox`|`tee`) and `linked` (a boolean). None of these is secret. Unpair deletes that pairing's passkeys; wipe deletes all of them. Like the other live prefs files, the store is cleared in place, never with `deleteSharedPreferences` (`AGENTS.md`, `security/` layout entry).
 
-**Authenticator data the provider emits:** `UP=1`, `UV=1`, `BE=0`, `BS=0`, `AT=1` on create. `signCount` starts at 1 and goes up by one per assertion, so KyIdentity's clone check (`internal/webauthn/webauthn.go:183`) applies. Every Krotri Auth credential is non-backup-eligible.
+**Authenticator data the provider emits:** `UP=1`, `UV=1`, `BE=0`, `BS=0`, `AT=1` on create. `signCount` starts at 1. Before each signature, Krotri Auth reserves the next value under one lock and commits it to storage. Only then does it sign, so a crash or concurrent request can skip a number but never reuse one. KyIdentity's clone check (`internal/webauthn/webauthn.go:183`) therefore applies. Every Krotri Auth credential is non-backup-eligible.
 
 **AAGUID:** one fixed, newly generated AAGUID per brand (Krotri Auth, Ky Auth), recorded in this spec when implemented. It is self-asserted, so KyIdentity uses it **only for display**, never for trust (§7).
+
+**Key invalidation:** if the user removes the screen lock, Android permanently invalidates the key (`KeyPermanentlyInvalidatedException`). Krotri Auth then marks the passkey broken and offers to remove it; it never re-creates a key silently.
 
 **Vault isolation:** no passkey path touches `VaultKek`, the TOTP vault key or any keyring material. Sign-in uses the signature prompt (`A/security/VaultUnlockPrompt.kt:61-102`), the same path push approval uses, so a locked or broken TOTP vault never blocks sign-in.
 
@@ -123,33 +125,62 @@ Each passkey is its own AndroidKeyStore key:
 
 ## 6. Flows
 
+### 6.0 Checks on every request
+
+Both `onBegin*` and the final activity run the same checks. The activity re-checks everything from the pending intent, never trusting what the begin step saw.
+1. The caller is an allow-listed browser (package and certificate).
+2. The origin is exactly the paired origin (§4).
+3. The RP ID equals the paired host.
+4. The pairing still exists.
+5. `clientDataHash` is exactly 32 bytes.
+6. The request parses as WebAuthn JSON.
+
+Any failure ends the request before a prompt.
+
 ### 6.1 Create (enrolment)
 
 Entry points:
 - **KyIdentity's post-sign-in offer** (#436 §2.5), shown after a fresh password plus TOTP or push sign-in.
 - **KyIdentity Settings › Account › Add passkey**, which keeps its existing step-up.
-- **Krotri Auth Settings › "Set up Krotri passkey"**, which opens `https://<rpId>/#/settings/account` in an allow-listed Custom Tab. The user still signs in and steps up there. Krotri Auth itself never authorises an enrolment.
+- **Krotri Auth Settings › "Set up Krotri passkey"**, which opens the paired origin's `/#/settings/account` in an allow-listed Custom Tab. The user still signs in and steps up there. Krotri Auth itself never authorises an enrolment.
 
 Ceremony:
 1. KyIdentity calls `navigator.credentials.create` (`residentKey: required`, `userVerification: required`, `attestation: none`, `excludeCredentials` filled).
-2. Android shows the provider sheet. Krotri Auth's create entry appears only if the predicate in §4 holds.
-3. Krotri Auth checks for an existing passkey for the same `(pairingId, userHandle)`. It returns `InvalidStateError` for an excluded credential and never offers to replace silently.
-4. Krotri Auth generates the key with the attestation challenge, then shows one BiometricPrompt over a `Signature` for the new key. That single authenticated signature signs the **link message** (§7.2), which also proves the key is usable. One touch for the whole enrolment.
-5. Krotri Auth returns the WebAuthn create response. The browser sends it to KyIdentity, which verifies it as today.
-6. Krotri Auth saves the metadata only after the response is built. A cancelled or failed create leaves no key and no record.
-7. Krotri Auth then posts the link (§7.2) directly to the paired KyIdentity over `ServerTls`. If the post fails, it retries on the next app open; the passkey works while unlinked. Linking only adds a label.
+2. Krotri Auth offers a create entry only if every §6.0 check passes **and**:
+   - `pubKeyCredParams` includes ES256 (`-7`); otherwise it offers no entry;
+   - `user.id` equals the paired account's user ID. KyIdentity's user handle is the user ID (`internal/api/hosted_passkey.go:38`); `PairedAccount.userId`, `A/pairing/PairingStore.kt:15`. A pairing without a user ID gets no create entry.
+3. If `excludeCredentials` names a passkey Krotri Auth holds, it returns `InvalidStateError`. It never replaces silently.
+4. Krotri Auth generates the key with the attestation challenge and checks its security level (§5). It then shows one BiometricPrompt over a `Signature` for the new key. That single authenticated signature signs the link message (§7.2) and proves the key works. One touch for the whole enrolment.
+5. Krotri Auth stores a **pending** record (metadata plus the signed link proof) and returns the WebAuthn create response.
+6. The browser sends the response to KyIdentity. Krotri Auth cannot see whether that succeeded.
+7. **Confirmation:**
+   - Krotri Auth posts the stored link proof over `ServerTls`, at once and then with backoff on later app opens.
+   - KyIdentity answers `linked`, `unknown_credential` (registration never completed or was deleted) or `retry` (for example, attestation status unavailable).
+   - `linked` makes the record **active**.
+   - `unknown_credential` for a pending record, or no `linked` answer within 24 hours, deletes the key and record. A failed registration therefore leaves no orphan.
+   - Until active, the record is offered for sign-in anyway, because a successful registration whose link is merely delayed must still work.
 
 ### 6.2 Get (sign-in, step-up, 30-day re-sign-in)
 
-1. `onBeginGetCredential` checks caller, origin and RP ID, then lists the matching passkeys. It may do this **while Krotri Auth's app lock is on**: listing reads only the metadata. The old design recorded the same trade-off; the exposure is limited to an allow-listed browser on the paired RP ID.
-2. Choosing the entry opens Krotri Auth's activity, which shows BiometricPrompt over the passkey's `Signature`, signs `authenticatorData || clientDataHash`, increments `signCount` and returns the assertion with `userHandle`.
-3. For a browser caller, the browser builds `clientDataJSON`. Krotri Auth signs the browser-supplied `clientDataHash` only because the caller is privileged (the rule kept from the removed provider).
+1. `onBeginGetCredential` runs §6.0.
+   - If `allowCredentials` is non-empty, it lists only matching credential IDs.
+   - If empty (discoverable), it lists this pairing's passkeys.
+   - It may list while Krotri Auth's app lock is on, because listing reads only metadata. The old design recorded the same trade-off; exposure is limited to an allow-listed browser on the paired origin.
+2. The chosen entry opens the activity. It re-runs §6.0 and re-checks that the credential is still listed, then shows BiometricPrompt over the passkey's `Signature`.
+3. It reserves the counter (§5), signs `authenticatorData || clientDataHash` and returns the assertion with `userHandle`. Krotri Auth signs a browser-supplied `clientDataHash` only for a privileged caller (the rule kept from the removed provider).
 
-### 6.3 Remove
+### 6.3 Remove and reconcile
 
-- **In Krotri Auth:** Settings › Krotri passkey › Remove deletes the key and record locally. It then tells the user to remove the passkey in Krotri account settings as well. Krotri Auth cannot delete a server credential without a step-up, and must not gain that power.
-- **In KyIdentity:** deleting the passkey runs the existing deletion and #436's revocation cascade. On its next get request, Krotri Auth finds that the server no longer lists the credential (unknown-credential response), marks it orphaned and offers to remove it.
-- **Unpair:** deletes the pairing's passkeys locally. Server side, see AQ4.
+- **In Krotri Auth:** Settings › Krotri passkey › Remove deletes the key and record locally. The user is told to remove the passkey in Krotri account settings too. Krotri Auth cannot delete a server credential and must not gain that power.
+- **Server-side deletion is not observable through ordinary sign-ins**, so reconciliation is explicit:
+  - (a) **WebAuthn credential signals.** When the browser forwards `signalUnknownCredential` / `signalAllAcceptedCredentials` from KyIdentity, Krotri Auth marks matching records orphaned. Browser support is **unverified**, so this is optional.
+  - (b) **"Check passkey" in Settings.** Krotri Auth re-posts the stored link proof; `unknown_credential` marks the record orphaned.
+  - An orphaned record is shown as "No longer accepted by Krotri" with Remove. It is never deleted silently: the server may simply have been unreachable.
+- **Unpair** (existing device-signed revoke, `A/pairing/DeviceRevokeClient.kt`, which proceeds locally even if the network call fails):
+  - deletes that pairing's passkey keys and records on the phone;
+  - **never deletes anything on KyIdentity by itself** (AQ4).
+  - KyIdentity marks the credential's link "device unpaired" and offers, in Settings, a normal step-up deletion of that passkey.
+  - Re-pairing the same phone creates a new device; the old credential's key is already gone, so the user removes it in Settings.
 
 ---
 
@@ -168,13 +199,13 @@ After a create, Krotri Auth sends KyIdentity:
 - a signature from the passkey key over `kyauth-passkey-link-v1\n{origin}\n{deviceId}\n{b64url(credentialId)}`.
 
 KyIdentity accepts the link only if all of these hold:
-1. The chain verifies with the existing verifier (`internal/attest`), pinned to `org.kysecurity.authenticator` and its signing digests, at `tee` or `strongbox`. Current revocation status applies.
+1. The chain verifies with the existing verifier (`internal/attest`), pinned to `org.kysecurity.authenticator` and its signing digests, at `tee` or `strongbox`. **Current revocation status is required for linking.** If the status feed is disabled, unavailable or stale, the answer is `retry` and the credential stays unlinked, even though the verifier can run without status elsewhere.
 2. The attested challenge matches this origin, device and credential.
 3. The leaf public key equals the SPKI stored for `credentialId`.
 4. The signature verifies under that SPKI.
 5. `credentialId` belongs to the same user as `deviceId`, which is an active pairing.
 
-On success, KyIdentity records `provider = 'krotri-auth'`, the attested `backing`, and `native_device_id` on that credential.
+On success, KyIdentity records `provider = 'krotri-auth'`, the attested `backing`, and `native_device_id` on that credential. A credential that exists but fails a check answers `retry` or a refusal. `unknown_credential` is returned only after a valid chain and signature for a credential ID KyIdentity does not hold, so it is not an existence oracle for third parties.
 
 The link grants nothing. It cannot create, enable or extend a credential, and it never changes sign-in, step-up or recovery decisions. That is why it needs no session. It is rate-limited per IP and per device, idempotent, and refused for a credential that is already linked to a different device. A forged or replayed link can at most re-apply a true label.
 
@@ -183,30 +214,31 @@ The link grants nothing. It cannot create, enable or extend a credential, and it
 - **Passkey list:** "Krotri Auth · <device name> · secure hardware (StrongBox|TEE) · this phone only". Unlinked passkeys show a provider name from the AAGUID when it is known, else "Passkey".
 - **Recommendation:** the offer and Settings copy say "Recommended: save it in Krotri Auth" on Android 14+. If the account has no Krotri Auth passkey and Krotri Auth is paired, Settings shows a "Set up in Krotri Auth" row.
 - **Never required:** no policy, gate or admission check reads `provider`. Accounts without Krotri Auth keep every other passkey type, password plus second factor, and push approval. A test pins this (§11.2).
-- **Anti-lockout accounting:** #436 §9.2 counts linked Krotri Auth passkeys as independent of the keyring (§8).
+- **No accounting role:** #436 §9.2's recovery-readiness guard deliberately ignores provider labels, including this one (§8).
 
 ### 7.4 Schema (KyIdentity, next migration)
 
-`webauthn_credentials` gains `aaguid TEXT NOT NULL DEFAULT ''` (display only), `provider TEXT NOT NULL DEFAULT ''`, `provider_backing TEXT NOT NULL DEFAULT ''` and `native_device_id TEXT` (nullable). Both SQLite and PostgreSQL. Restore keeps them. Self-hosted behaviour is unchanged unless AQ5 says otherwise.
+`aaguid` is added by #436 F1 (display only). This spec adds `provider TEXT NOT NULL DEFAULT ''`, `provider_backing TEXT NOT NULL DEFAULT ''`, `native_device_id TEXT` (nullable) and `link_state TEXT NOT NULL DEFAULT ''` (`linked`|`device_unpaired`) to `webauthn_credentials`. Both SQLite and PostgreSQL. Restore keeps them. Self-hosted behaviour is unchanged unless AQ5 says otherwise.
 
 ---
 
 ## 8. Recovery When the Phone Is Lost (No New Lockout)
 
-The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring, the keyring needs sign-in, and sign-in needs the passkey in Krotri Vault. Krotri Auth avoids that circle:
+The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring, the keyring needs sign-in, and sign-in needs the passkey in Krotri Vault. This design avoids it in two layers.
 
-1. **No dependency on the keyring or Krotri Vault.** The passkey key is unlocked by the phone's own biometric or screen lock. Krotri Auth holds no keyring key (§5).
-2. **Losing the phone loses the passkey, and possibly every factor on it.** Krotri Auth often also holds the user's push approval and TOTP. Ways back in, none needing the lost phone:
-   - another enrolled passkey (another phone, a security key, a platform passkey);
-   - password plus a second factor not on the lost phone;
-   - password plus an **MFA recovery code**, which gives a recovery grant that allows only enrolling a replacement factor (existing KyIdentity rule);
-   - a verified recovery contact, which resets the password but keeps second factors (#347). On its own it does **not** replace a lost factor;
-   - an administrator MFA reset for organisation members.
-   The keyring Emergency Kit (`KYR1`) restores E2EE data after sign-in. It is not a sign-in method (`docs/KEYRING.md:6-8`).
-3. **New gate (owner question AQ2):** a Krotri Auth passkey enrolment completes only if the account has an unused set of MFA recovery codes, or another factor that is not on this phone. If neither exists, the offer first shows new recovery codes and asks the user to confirm they saved them. This closes the "everything on one phone, no codes" case.
-4. **Krotri Auth never deletes the user's server credential.** Removal is always a user or administrator action with consequence copy, so a factor cannot disappear by surprise.
-
----
+1. **Krotri Auth adds no circle.** The passkey key is unlocked by the phone's own biometric or screen lock. Krotri Auth holds no keyring key (§5).
+2. **Phone loss is handled by #436 §9.2's recovery-readiness guard, not by anything Krotri Auth-specific.**
+   - Krotri Auth often holds the user's push approval, TOTP **and** passkey, so losing the phone can remove every factor at once. Counting factors per credential, or trusting a provider label, cannot detect that: registration completes before any link, and two factors can sit on the same phone.
+   - The guard therefore uses only facts KyIdentity holds (#436 §9.2 item 5 is the contract; this is a summary):
+     - **Password-holding accounts** (`hasNoPassword` false; guided OPAQUE accounts included): ready means a **confirmed** current recovery-code generation with **at least two unused codes**, plus a policy-permitted replacement method. Two codes are needed because the phone-loss path spends one on the recovery sign-in and one on the step-up for the replacement enrolment. Enrolled factor counts never make an account ready.
+     - **Passwordless accounts:** ready means **two passkeys**. That is redundancy only: both could be on this phone. So a Krotri Auth passkey on a passwordless account always prompts for a passkey **off this phone** (a security key or another device), or for adding a password.
+   - The Krotri Auth offer and Settings show the readiness prompt whenever the account is not ready. They never block sign-in.
+3. **Replacement after loss:**
+   - **Password accounts:** password plus one recovery code signs in. One more code authorises the step-up that enrols a replacement TOTP or passkey. The user then pairs the new phone and sets up a new Krotri Auth passkey with normal step-up, and finally deletes the lost phone's passkey and device.
+   - **Passwordless accounts:** sign in with the other passkey, then do the same.
+   - **Organisation members:** an administrator can also reset MFA.
+   - The keyring Emergency Kit (`KYR1`) restores E2EE data after sign-in. It is not a sign-in method (`docs/KEYRING.md:6-8`).
+4. **No surprise loss.** Nothing in Krotri Auth or the link deletes a server credential (§6.3, AQ4). Deletions go through KyIdentity's step-up and readiness guard.
 
 ## 9. Interaction with Push MFA and Sign-On
 
@@ -214,7 +246,7 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 - **Factor accounting:** a UV passkey sign-in is both factors under KyIdentity #425 (#436 §2.2). Push approval stays a second factor after a password. A user with both can sign in either way.
 - **Push requests while signing in with a passkey:** none. The passkey path never raises a push.
 - **AccountManager sign-on** (`A/signon/`, Mail via `TrustedConsumers`) is unchanged. It keeps its device assertion and its own `acr`. The post-launch broker in #436 §8 stays a separate spec.
-- **Password reset:** KyIdentity lets a fresh UV passkey assertion start a reset, and never lets push approval do so (`internal/api/recovery.go:388-391`). A Krotri Auth passkey is a UV passkey, so it would qualify (owner question AQ3).
+- **Password reset:** KyIdentity lets a fresh UV passkey assertion start a reset, and never lets push approval or AccountManager sign-on do so (`internal/api/recovery.go:388-391`). A Krotri Auth passkey is a UV passkey, so under current code it already qualifies. AQ3 asks the owner to confirm that explicitly. Push and sign-on stay excluded either way.
 - **Demo mode** (`DemoMode`, Play review): the provider returns empty responses and the passkey rows are hidden. Reviewers pair with the review code (`A/pairing/ReviewPairing.kt`) to see the real flow against the review server.
 
 ---
@@ -224,7 +256,7 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 ### 10.1 Play (Krotri brand, `krotriPlay`)
 
 - The manifest declares the provider service with `android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE`, the `android.service.credentials.CredentialProviderService` intent filter, and the `android.credentials.provider` metadata XML (passkey capability only; no password or other types).
-- **Play Console:** no credential-provider declaration form is known as of this spec (**unverified**; check Policy › App content during submission). Update the Data safety form ("Passwords and other credentials": collected **no**, stored on device only) and the listing's description of passkeys.
+- **Play Console:** no credential-provider declaration form is known as of this spec (**unverified**; check Policy › App content during submission). Update the Data safety form. The private key and metadata stay on the device. The link proof does send the credential ID, the device ID and an attestation chain to the user's own KyIdentity, for account management only. Review whether Play counts that as collected "device or other IDs" and declare accordingly, never shared. Update the listing's description of passkeys.
 - **Store review:** reviewers use the existing review code to pair with the review server. Reviewer notes explain how to turn on Krotri Auth under Passwords, passkeys & accounts and save a passkey on the review site. The review server needs passkey sign-in enabled for the reviewer account (KyIdentity review fixture).
 
 ### 10.2 GitHub and F-Droid (`github`, `fdroid`; both brands)
@@ -257,28 +289,34 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 
 ### 11.2 Automated tests
 
-**Krotri Auth (JVM, `testPlayDebugUnitTest`/`testFdroidDebugUnitTest`):**
+**Krotri Auth (JVM, `testKrotriPlayDebugUnitTest`, `testKrotriFdroidDebugUnitTest`, `testKyFdroidDebugUnitTest` and the other brand-qualified tasks in `AGENTS.md`):**
 - RP ID predicate: paired host only; parent, sibling and unpaired hosts refused; Krotri staging only in the staging build.
 - Caller and origin: allow-listed browser accepted; unlisted browser, wrong certificate, native caller and origin mismatch refused before any prompt.
 - Encoders: authenticator data flags (`UP UV AT`, `BE=0 BS=0`), COSE ES256 key and `signCount` increments, checked against **golden vectors shared with KyIdentity's `internal/webauthn` tests**.
 - Link message and attestation challenge golden vectors, shared with KyIdentity.
 - Alias rules: prefix `kyauth`, never in `RemovedPasskey.ALIASES`.
 - Demo mode returns empty responses.
+- Ceremony checks (§6.0, §6.1 step 2): wrong-length hash, missing ES256, `user.id` not the paired user, and an `allowCredentials` list that excludes ours are all refused before a prompt. The final activity refuses a tampered pending intent. The origin with a non-default port matches only the exact port.
+- Counter reservation: concurrent assertions never reuse a value; a simulated crash after reservation skips a value.
+- Lifecycle: a pending record becomes active on `linked`; `unknown_credential` or 24 h without `linked` deletes it; orphan marking from signals and from Check passkey; unpair deletes local keys and sends no server deletion.
 
 **Krotri Auth (instrumented, `compilePlayDebugAndroidTestSources` plus device runs):**
-- Key generation tries StrongBox, then TEE; refuses a software key; the key is not exportable; per-use authentication is required.
+- Key generation tries StrongBox, then TEE; `KeyInfo` security level is checked; a software key is refused; the key is not exportable; per-use authentication is required; removing the screen lock invalidates the key and the passkey shows as broken.
 - Listing works with the app locked and never unwraps `VaultKek`.
 - Wipe and unpair delete keys and records.
 
 **KyIdentity (Go, SQLite and PostgreSQL):**
-- `TestAuthPasskeyLinkAcceptsAttestedCredential`, plus refusals: wrong package, wrong digest, software level, challenge mismatch, SPKI mismatch, bad signature, other user's credential, inactive pairing, a credential linked to another device, and a revoked attestation status.
+- `TestAuthPasskeyLinkAcceptsAttestedCredential`, plus refusals: wrong package, wrong digest, software level, challenge mismatch, SPKI mismatch, bad signature, other user's credential, inactive pairing, a credential linked to another device, a revoked attestation status, and `retry` when the status feed is disabled or stale.
+- `TestUnpairNeverDeletesPasskey`: device-signed and administrative unpair mark the link `device_unpaired` and leave the credential.
+- `TestLinkedAndUnlinkedPasskeysResetAlike`: password-reset eligibility is identical for linked and unlinked UV passkeys, and push or AccountManager sign-on never qualifies.
+- `TestPhoneLossRecoveryEndToEnd`: password account with push, TOTP and a Krotri Auth passkey all on one lost phone, plus confirmed codes: it recovers through a recovery code, enrols a replacement and deletes the old credentials. Repeat for a passwordless account with a second passkey.
 - `TestProviderLabelGrantsNoAuthority`: sign-in, step-up, recovery and #425 admission give identical results with and without `provider`.
-- `TestAuthPasskeyEnrolmentNeedsRecoveryRoute` (if AQ2 is accepted).
+- The #436 proofs 21–22 (provider-label neutrality and recovery readiness) cover the guard.
 - Migration idempotence and restore coverage for the new columns.
 
 ### 11.3 Device matrix (manual, recorded as evidence)
 
-- **Moto G Play 2024** (Android 14, on Usagi): create, sign in, cancel, wrong account, excluded credential, provider turned off, app locked, airplane-mode link retry, unpair, wipe.
+- **An Android 14 Moto G Play 2024**: create, sign in, cancel, wrong account, excluded credential, provider turned off, app locked, airplane-mode link retry, a registration the user abandons (pending record cleaned up), offline unpair then re-pair, screen-lock removal, unpair, wipe.
 - **Browsers:** Chrome, Firefox and at least one other Wave 3 allow-listed browser. Record which ones route to Krotri Auth.
 - **Android 12 and 13 emulators:** no provider entry; Settings shows the version line; push and TOTP unaffected.
 - **A StrongBox phone and a TEE-only phone:** the backing label matches the attestation.
@@ -301,12 +339,12 @@ Nothing in §11.3 counts as proven until observed and recorded.
 
 1. **AQ1: Require Krotri Auth to be paired before it can hold a Krotri passkey?**
    **Recommendation: yes.** Pairing fixes the RP ID locally, gives a device to link to, and gives a clean removal path. Unpaired Krotri Auth stays a TOTP app.
-2. **AQ2: Before a Krotri Auth passkey enrolment completes, require unused MFA recovery codes or a factor that is not on this phone?**
-   **Recommendation: yes.** Without it, a user whose push approval, TOTP and passkey are all on one phone, with no codes, is locked out when the phone is lost. That is the lockout the owner asked us to avoid.
+2. **AQ2: Use #436 §9.2's recovery-readiness guard, not a Krotri Auth-specific gate, and have the Krotri Auth offer always ask for confirmed recovery codes (password accounts) or a second passkey (passwordless accounts) when the account is not ready?**
+   **Recommendation: yes.** KyIdentity cannot tell which phone a factor lives on, and the link arrives after registration. One label-free rule in KyIdentity is enforceable, and no label can game it. It proves a recovery method exists; the copy asks users to keep it off the phone. The offer is where users who keep everything on one phone are caught.
 3. **AQ3: May a Krotri Auth passkey start a forgotten-password reset, like any other UV passkey?**
    **Recommendation: yes.** It is a user-verified, hardware-bound passkey, at least as strong as a synced one. The 30 Nov rule ("KyAuth alone never resets a password") was about push approval, which stays excluded.
-4. **AQ4: When the user unpairs Krotri Auth (on the phone or on the KyIdentity devices page), also delete that device's linked passkey on KyIdentity?**
-   **Recommendation: yes, with consequence copy and the AQ2 check.** A passkey whose device is unpaired cannot be re-linked or labelled, and leaving it behind invites confusion. KyIdentity refuses the unpair-and-delete if it would leave the account with no sign-in route, and says why.
+4. **AQ4: When Krotri Auth is unpaired, keep its passkey on KyIdentity (marked "device unpaired") and offer a normal step-up deletion, rather than deleting it automatically?**
+   **Recommendation: yes, keep and offer.** Unpair is device-signed and completes locally even when offline. Letting it delete a sign-in credential would give the link authority, and could remove a route the readiness guard counts.
 5. **AQ5: Ship the provider in Ky (self-hosted) builds, and offer the link endpoint in self-hosted KyIdentity?**
    **Recommendation: ship the provider in every flavour; at launch, offer the link and labels in hosted mode only.** Self-hosted KyIdentity stays unchanged (the #436 invariant), and its users still get a working device-bound passkey.
 6. **AQ6: Launch scope: Krotri RP IDs only, no other sites?**
@@ -318,10 +356,10 @@ Nothing in §11.3 counts as proven until observed and recorded.
 
 | # | Repo | Scope | Estimate |
 |---|---|---|---|
-| P1 | `KyAuth-android` | Provider service and activity (API 34+), browser allow-list and origin checks, per-credential Keystore keys with attestation, metadata store, encoders with shared vectors, link client with retry, Settings rows and the Android 12–13 line, demo-mode guard, wipe/unpair cleanup, manifest and resources, JVM and instrumented tests, `AGENTS.md` contract update (replacing "KyAuth offers no passkey") | ~1,500 LOC, 3–4 days |
-| P2 | `KyIdentity-server` | Migration (`aaguid`, `provider`, `provider_backing`, `native_device_id`), AAGUID capture at registration, link endpoint over `internal/attest`, list labels and recommendation copy, AQ2 enrolment gate, AQ4 unpair cascade, Node dist rebuild, Go and Vitest tests on both databases | ~800 LOC, 1.5–2 days |
-| P3 | Device evidence | §11.3 matrix on the Moto and emulators; recorded evidence | 1 day |
-| **Total** | | | **~2,300 LOC, 5.5–7 worker-days** |
+| P1 | `KyAuth-android` | Provider service and activity (API 34+); §6.0 checks in both steps; per-credential Keystore keys with attestation and a security-level check; counter reservation; pending/active/orphaned lifecycle with link retry, signals and Check passkey; encoders with shared vectors; Settings rows and the Android 12–13 line; demo-mode guard; wipe/unpair cleanup; manifest; JVM and instrumented tests; `docs/agents/product-contract.md` update | ~2,000 LOC, 5–6 days |
+| P2 | `KyIdentity-server` | Migration (`provider`, `provider_backing`, `native_device_id`, `link_state`; `aaguid` comes from #436 F1); link endpoint over `internal/attest` with required current status; list labels and recommendation copy; unpair marking; Node dist rebuild; Go and Vitest tests on both databases, including phone-loss recovery | ~900 LOC, 2–2.5 days |
+| P3 | Device evidence | §11.3 matrix on hardware and emulators, including lifecycle and phone-loss runs; recorded evidence | 2–3 days |
+| **Total** | | | **~2,900 LOC, 9–11.5 worker-days** |
 
 Order: P2's link endpoint and vectors first, P1 against staging, then P3. Each needs its own council (security, auth and keyring classes) before merge.
 
@@ -338,7 +376,9 @@ Order: P2's link endpoint and vectors first, P1 against staging, then P3. Each n
   - a software-backed passkey key;
   - a passkey key exported, synced or backed up;
   - any passkey path touching the TOTP vault key or keyring material;
-  - Krotri Auth alone creating or deleting a server credential;
+  - Krotri Auth alone creating or deleting a server credential, including through unpair;
+  - signing for a request whose caller, origin, RP ID, pairing, user or hash checks fail in the final activity;
+  - reusing a signature counter value;
   - the `provider` label affecting any authorisation decision;
   - Krotri Auth becoming required for any account.
 - **Tests that must fail if broken:** the RP ID and caller tests, the shared encoder and link vectors, `TestAuthPasskeyLinkAcceptsAttestedCredential` and its refusals, `TestProviderLabelGrantsNoAuthority`, the alias-collision test, and the locked-listing test that asserts no `VaultKek` unwrap.
