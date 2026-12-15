@@ -1,6 +1,6 @@
 # Krotri Auth as an On-Device Passkey Provider
 
-**Status:** Draft for council and owner review (2026-12-15). Design only; this PR changes no code.
+**Status:** Approved design (2026-12-15). Three council rounds are done, and the owner decided AQ1–AQ6 as recommended on 15 Dec 2026 (§13). Design only; this PR changes no code.
 **Request (owner, 15 Dec 2026, KyIdentity #436 Q4):** The owner did not accept the recommendation to rely on synced passkeys. The worry is lockout: Krotri Vault unlocks with the suite keyring, and the keyring needs a Krotri sign-in. A user whose only Krotri passkey is in Krotri Vault therefore cannot sign in on a new phone. The owner's decision: **build Krotri Auth as an on-device passkey provider before launch, and make it the recommended passkey for Krotri.**
 **Fixed constraints:**
 - Krotri Auth stays optional (owner, 4 Dec 2026): it is recommended, never required.
@@ -85,12 +85,12 @@ What we reuse from the removed provider (`df9cdf2^`): the provider service skele
 
 ## 4. Scope: Krotri RP IDs Only (Recommended for Launch)
 
-**Recommendation: Krotri Auth serves exactly one RP ID per pairing: the host of the paired KyIdentity.** It does not act as a general passkey manager.
+**Decided (owner AQ6, 15 Dec 2026): Krotri Auth serves exactly one RP ID per pairing: the host of the paired KyIdentity.** It does not act as a general passkey manager.
 
 - **Krotri brand:** the paired host. In practice that is `id.krotri.app` in production, `id.staging.krotri.app` only in the `authStaging` debug build (`app/build.gradle.kts:218-227`), or the store-review server when the phone was paired with a review code (`A/pairing/ReviewPairing.kt:57-80`, `REVIEW_ORIGIN`).
 - **Ky brand:** the host of the user's paired self-hosted KyIdentity (`PairedAccount.serverUrl`). Nothing else.
 - **Routing predicate (single place):** `rpId == normalise(host(PairedAccount.serverUrl))`, exact match only. No parent or sibling domains. The removed provider used the same rule. With no pairing, the provider returns an empty response for every request.
-- **Why pairing is required (owner question AQ1):** pairing gives a locally held RP ID that a hostile site cannot choose. It also gives a `deviceId` to link the passkey to, and an unpair action that cleans up both sides.
+- **Pairing is required (owner AQ1, 15 Dec 2026):** pairing gives a locally held RP ID that a hostile site cannot choose. It also gives a `deviceId` to link the passkey to, and an unpair action that cleans up both sides.
 - **Callers:** only privileged browsers on Krotri Auth's compiled-in browser allow-list, pinned by package and signing-certificate SHA-256, matching the Wave 3 Custom Tabs list. Krotri Auth reads the web origin through the Credential Manager calling-app API, with that allow-list as the privileged-browser list. The origin must equal the paired server's origin exactly: `MfaMessage.origin(PairedAccount.serverUrl)`, which keeps a non-default HTTPS port for self-hosted servers. Its host must equal the RP ID.
   - **Native app callers** (an app asking for a passkey for `id.krotri.app` on its own behalf) **are refused at launch.** Every Krotri app reaches KyIdentity through a Custom Tab, so this costs nothing and removes the asset-links path entirely.
 - **Other sites:** later, as a separate spec and council. Being a general passkey manager would put Krotri Auth in the business Krotri Vault already does, and would multiply its attack surface.
@@ -156,7 +156,7 @@ Ceremony:
 7. **Registration and labelling are separate.** The passkey is a usable credential from the moment the response is returned. The link only adds a label, so **no link outcome ever deletes a key.** Record states:
    - `unlabelled`: the default. Always offered for sign-in.
    - `linked`: KyIdentity accepted the link proof.
-   - `unlinked`: a durable state for servers with no link endpoint (self-hosted, AQ5) or a permanent refusal. Still offered for sign-in, indefinitely.
+   - `unlinked`: a durable state for servers with no link endpoint (self-hosted, owner AQ5) or a permanent refusal. Still offered for sign-in, indefinitely.
    - `not-confirmed`: see the last bullet.
 
    How Krotri Auth moves between them:
@@ -252,7 +252,7 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 - **Factor accounting:** a UV passkey sign-in is both factors under KyIdentity #425 (#436 §2.2). Push approval stays a second factor after a password. A user with both can sign in either way.
 - **Push requests while signing in with a passkey:** none. The passkey path never raises a push.
 - **AccountManager sign-on** (`A/signon/`, Mail via `TrustedConsumers`) is unchanged. It keeps its device assertion and its own `acr`. The post-launch broker in #436 §8 stays a separate spec.
-- **Password reset:** KyIdentity lets a fresh UV passkey assertion start a reset, and never lets push approval or AccountManager sign-on do so (`internal/api/recovery.go:388-391`). A Krotri Auth passkey is a UV passkey, so under current code it already qualifies. AQ3 asks the owner to confirm that explicitly. Push and sign-on stay excluded either way.
+- **Password reset:** KyIdentity lets a fresh UV passkey assertion start a reset, and never lets push approval or AccountManager sign-on do so (`internal/api/recovery.go:388-391`). A Krotri Auth passkey is a UV passkey, so under current code it already qualifies. The owner confirmed this explicitly (AQ3, 15 Dec 2026). Push and sign-on stay excluded.
 - **Demo mode** (`DemoMode`, Play review): the provider returns empty responses and the passkey rows are hidden. Reviewers pair with the review code (`A/pairing/ReviewPairing.kt`) to see the real flow against the review server.
 
 ---
@@ -344,20 +344,22 @@ Nothing in §11.3 counts as proven until observed and recorded.
 
 ---
 
-## 13. Owner Questions
+## 13. Owner Decisions (15 Dec 2026)
 
-1. **AQ1: Require Krotri Auth to be paired before it can hold a Krotri passkey?**
-   **Recommendation: yes.** Pairing fixes the RP ID locally, gives a device to link to, and gives a clean removal path. Unpaired Krotri Auth stays a TOTP app.
-2. **AQ2: Use #436 §9.2's recovery-readiness guard, not a Krotri Auth-specific gate, and have the Krotri Auth offer always ask for confirmed recovery codes (password accounts) or a second passkey (passwordless accounts) when the account is not ready?**
-   **Recommendation: yes.** KyIdentity cannot tell which phone a factor lives on, and the link arrives after registration. One label-free rule in KyIdentity is enforceable, and no label can game it. It proves a recovery method exists; the copy asks users to keep it off the phone. The offer is where users who keep everything on one phone are caught.
-3. **AQ3: May a Krotri Auth passkey start a forgotten-password reset, like any other UV passkey?**
-   **Recommendation: yes.** It is a user-verified, hardware-bound passkey, at least as strong as a synced one. The 30 Nov rule ("KyAuth alone never resets a password") was about push approval, which stays excluded.
-4. **AQ4: When Krotri Auth is unpaired, keep its passkey on KyIdentity (marked "device unpaired") and offer a normal step-up deletion, rather than deleting it automatically?**
-   **Recommendation: yes, keep and offer.** Unpair is device-signed and completes locally even when offline. Letting it delete a sign-in credential would give the link authority, and could remove a route the readiness guard counts.
-5. **AQ5: Ship the provider in Ky (self-hosted) builds, and offer the link endpoint in self-hosted KyIdentity?**
-   **Recommendation: ship the provider in every flavour; at launch, offer the link and labels in hosted mode only.** Self-hosted KyIdentity stays unchanged (the #436 invariant), and its users still get a working device-bound passkey.
-6. **AQ6: Launch scope: Krotri RP IDs only, no other sites?**
-   **Recommendation: yes.** Other sites, if ever, follow in a separate spec and council.
+The owner answered all six questions on **15 Dec 2026**, each as recommended. The body above is the contract.
+
+1. **AQ1: Require Krotri Auth to be paired before it can hold a Krotri passkey? — Decided 15 Dec 2026: yes, as recommended.**
+   *Rationale and decision:* yes. Pairing fixes the RP ID locally, gives a device to link to, and gives a clean removal path. Unpaired Krotri Auth stays a TOTP app.
+2. **AQ2: Use #436 §9.2's recovery-readiness guard, not a Krotri Auth-specific gate, and have the Krotri Auth offer always ask for confirmed recovery codes (password accounts) or a second passkey (passwordless accounts) when the account is not ready? — Decided 15 Dec 2026: yes, as recommended.**
+   *Rationale and decision:* yes. KyIdentity cannot tell which phone a factor lives on, and the link arrives after registration. One label-free rule in KyIdentity is enforceable, and no label can game it. It proves a recovery method exists; the copy asks users to keep it off the phone. The offer is where users who keep everything on one phone are caught.
+3. **AQ3: May a Krotri Auth passkey start a forgotten-password reset, like any other UV passkey? — Decided 15 Dec 2026: yes, as recommended.**
+   *Rationale and decision:* yes. It is a user-verified, hardware-bound passkey, at least as strong as a synced one. The 30 Nov rule ("KyAuth alone never resets a password") was about push approval, which stays excluded.
+4. **AQ4: When Krotri Auth is unpaired, keep its passkey on KyIdentity (marked "device unpaired") and offer a normal step-up deletion, rather than deleting it automatically? — Decided 15 Dec 2026: yes, as recommended.**
+   *Rationale and decision:* yes, keep and offer. Unpair is device-signed and completes locally even when offline. Letting it delete a sign-in credential would give the link authority, and could remove a route the readiness guard counts.
+5. **AQ5: Ship the provider in Ky (self-hosted) builds, and offer the link endpoint in self-hosted KyIdentity? — Decided 15 Dec 2026, as recommended: the provider ships in every flavour; the link and labels are hosted-only at launch.**
+   *Rationale and decision:* ship the provider in every flavour; at launch, offer the link and labels in hosted mode only. Self-hosted KyIdentity stays unchanged (the #436 invariant), and its users still get a working device-bound passkey.
+6. **AQ6: Launch scope: Krotri RP IDs only, no other sites? — Decided 15 Dec 2026: yes, as recommended.**
+   *Rationale and decision:* yes. Other sites, if ever, follow in a separate spec and council.
 
 ---
 
