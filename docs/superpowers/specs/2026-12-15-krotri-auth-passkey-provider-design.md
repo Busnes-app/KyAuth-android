@@ -184,7 +184,11 @@ Ceremony:
 
 ### 6.3 Remove and reconcile
 
-- **In Krotri Auth:** Settings › Krotri passkey › Remove deletes the key and record locally. The user is told to remove the passkey in Krotri account settings too. Krotri Auth cannot delete a server credential and must not gain that power.
+- **In Krotri Auth:** Settings › Krotri passkey › Remove deletes the key and record locally. Krotri Auth cannot delete a server credential and must not gain that power.
+  - **Before deleting the key,** Krotri Auth takes one biometric and signs `kyauth-passkey-removed-v1\n{origin}\n{deviceId}\n{b64url(credentialId)}\n{issuedAtMs}` with that passkey's own key, then posts it.
+  - **KyIdentity** verifies the signature against the stored SPKI (with ±5 minutes on `issuedAtMs`) and sets `link_state = 'key_removed'`. This is **non-deleting**: the credential stays until the user deletes it with step-up. Readiness no longer counts it (#436 §9.2 item 5).
+  - **If the post fails,** the key is still deleted, and the user is told to remove the passkey in Krotri account settings.
+  - **The signal only lowers the readiness count.** At worst it produces a not-ready prompt or a refused deletion. It needs no session.
 - **Server-side deletion is not observable through ordinary sign-ins**, so reconciliation is explicit:
   - (a) **WebAuthn credential signals.** When the browser forwards `signalUnknownCredential` / `signalAllAcceptedCredentials` from KyIdentity, Krotri Auth treats a matching unknown-credential signal like one `unknown_credential` answer (§6.1 step 7), never as a deletion. Browser support is **unverified**, so this is optional.
   - (b) **"Check passkey" in Settings.** Krotri Auth re-posts the stored link proof; `unknown_credential` counts toward `not-confirmed` (§6.1 step 7).
@@ -202,10 +206,11 @@ Ceremony:
   | Unpair refused, `REQUIRED_FACTOR` | Kept (pairing stays) | Unchanged | Unchanged |
   | Device unpaired from the KyIdentity devices page (administrator or user, phone not involved) | Kept; it keeps signing in | `device_unpaired` | No, until a re-pair and re-link |
   | Re-pair (same server) | **Kept** (only the device signing key rotates) | `device_unpaired` until re-linked | No until re-linked, then yes |
-  | Local wipe (`SecurityWipe`, fifth wrong PIN) | Deleted (all pairings) | Unchanged until the device is unpaired at KyIdentity | Yes while `linked` |
-  | User taps Remove on a passkey | Deleted (that passkey) | Unchanged | Yes while `linked` |
+  | Local wipe (`SecurityWipe`, fifth wrong PIN) | Deleted (all pairings); no signal is possible, because the keys need user authentication | Unchanged until the device is unpaired at KyIdentity | Yes while `linked`; the proven-other-passkey rule below prevents lockout |
+  | User taps Remove on a passkey | Deleted (that passkey) | `key_removed` if the signed signal lands, else unchanged | No once `key_removed`; otherwise yes, with the rule below preventing lockout |
+  | Screen lock removed (key permanently invalidated) | Key unusable; record kept as broken until Remove | Unchanged | Yes while `linked`; the rule below prevents lockout |
 
-  Wherever the key is gone but the server still says `linked`, Settings at KyIdentity shows the device's last-seen time, and the user deletes the passkey there with step-up.
+  **Why a dead `linked` credential cannot cause a lockout.** Sometimes the key is gone but KyIdentity still says `linked`: after a wipe, a failed revoke, a removed screen lock, or a lost `key_removed` post. KyIdentity still counts that credential. #436 §9.2 item 5 adds the **proven-other-passkey rule** for exactly this case: on a passwordless account, deleting a passkey needs a step-up from a **different** passkey in the same request. A dead credential cannot assert, so the last working passkey can never be deleted on the strength of a dead one. Settings at KyIdentity shows the device's last-seen time so the user can delete the dead credential with step-up.
 - **Re-pair never deletes passkey keys.** Re-pair means pairing again with a server this phone is already paired to. Only the device signing key rotates: `DeviceSigningKey.regenerate`, `A/pairing/DeviceSigningKey.kt:89-116`. Every `kyauth-passkey-v2-<pairingId>-*` key and its record stay. This follows AQ4 and the never-delete rule.
   - **Same `pairingId`** (the normal case: `PairingStore.idFor` reuses the server's existing pairing id, `A/pairing/PairingStore.kt:62-66`): aliases are unchanged.
   - **New `pairingId`** (for example, a pairing from before per-server ids): Krotri Auth moves each record to the new id and keeps its alias, so no key is copied or re-created. The alias is a stable name, not a binding.
@@ -333,6 +338,7 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 - **Removing the screen lock** permanently invalidates every Krotri Auth passkey on the phone. This is the only invalidation event; enrolling a biometric is not one. Recovery is through #436 §9.2's readiness rules and §8 here.
 - **Someone who holds the phone and knows its PIN** can use the passkey, as with every platform passkey, and can also add their own biometric without breaking it.
 - **Platform behaviour marked unverified** elsewhere in this spec: browser routing, AAGUID survival and de-Googled ROMs.
+- **A dead credential still counted toward readiness** after a wipe, a failed revoke, a removed screen lock or a lost `key_removed` post. Effect: readiness can read higher than reality, so a not-ready prompt may not appear. It cannot cause a lockout, because the proven-other-passkey rule (#436 §9.2 item 5) refuses any passkey deletion that isn't stepped up by a different, working passkey.
 
 ### 11.2 Automated tests
 
@@ -356,6 +362,9 @@ The owner's Q4 concern is a circular dependency: Krotri Vault needs the keyring,
 
 **KyIdentity (Go, SQLite and PostgreSQL):**
 - `TestAuthPasskeyLinkAcceptsAttestedCredential`, plus refusals: wrong package, wrong digest, software level, challenge mismatch, SPKI mismatch, bad signature, other user's credential, inactive pairing, a credential linked to another device, a revoked attestation status, and `retry` when the status feed is disabled or stale.
+- `TestKeyRemovedSignal` (KyIdentity): a valid removed-signal signature sets `key_removed` without deleting the credential; a bad signature or a stale `issuedAtMs` is refused; and a `key_removed` credential leaves the readiness count.
+- `TestDeadLinkedCredentialCannotEnableLockout` (KyIdentity, mirrors #436 proof 25): a passwordless account has one working passkey and one `linked` Krotri Auth credential whose key is gone (wiped). Deleting the working passkey is refused, because its step-up cannot come from a different passkey.
+- Krotri Auth JVM: Remove signs and posts the removed signal before deleting the key; if the post fails, the key is still deleted and the user sees the manual-removal message.
 - `TestUnpairedAuthPasskeyLeavesReadiness`: a passwordless account with one linked Krotri Auth passkey and one other passkey is ready; after a `REVOKED` unpair it is not ready, deleting the other passkey is refused, and sign-in with it still works; after re-pair and re-link it is ready again. This mirrors #436 proof 25.
 - `TestUnpairNeverDeletesPasskey`: device-signed and administrative unpair mark the link `device_unpaired` in the revoke transaction and leave the credential; re-registration of the same device ID marks its linked credentials `device_unpaired`.
 - `TestAuthPasskeyLinkNeedsFreshEnabledStatus`: a disabled feed, or a list older than one `max-age`, answers `retry`.
