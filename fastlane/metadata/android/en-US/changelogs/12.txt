@@ -1,0 +1,3 @@
+• Place "Add server" inside the account card in Settings.
+• Open the Busnes.app privacy policy from the About dialog.
+• Refresh build dependencies. Your existing pairings and one-time codes stay intact when you update.
