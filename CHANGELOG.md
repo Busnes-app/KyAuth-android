@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.6.2 — pending
+## 0.6.2.1 — pending
+
+- Place "Add server" inside the account card in Settings and open each brand's own privacy policy from About (`krotri.com/privacy.html` in Krotri Auth, `busnes.app/privacy.html` in KyAuth).
+- Refresh Gradle and build dependencies and increase the Android version code to `12`. No account, key or stored-data migration is required.
+
+## 0.6.2 — 2026-12-14
 
 - Every build scans QR codes locally with ZXing. Read the notice before granting
   camera access or use manual entry. Play users will see a new camera permission.
