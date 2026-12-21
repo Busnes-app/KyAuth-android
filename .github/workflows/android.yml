@@ -41,6 +41,7 @@ jobs:
       - run: scripts/check-no-binaries.sh
       - run: python3 scripts/test-release-publication.py
       - run: python3 scripts/release-notes.py
+      # Never add --write-verification-metadata here: CI must fail on an unrecorded artifact.
       # Release APKs are unsigned here: the build signs only when the KYAUTH_* signing material exists.
       # Skip lintVital*Release because full lint*Debug already runs across every variant in this invocation.
       - run: >-
@@ -50,6 +51,8 @@ jobs:
           bundleKrotriPlayRelease assembleKrotriPlayRelease assembleKrotriGithubRelease assembleKrotriFdroidRelease assembleKyGithubRelease assembleKyFdroidRelease
           -x lintVitalKrotriPlayRelease -x lintVitalKrotriGithubRelease -x lintVitalKrotriFdroidRelease -x lintVitalKyGithubRelease -x lintVitalKyFdroidRelease
           compileKrotriPlayDebugAndroidTestSources compileKyGithubDebugAndroidTestSources compileKyFdroidDebugAndroidTestSources
+      - name: Verify dependency verification metadata is unmodified
+        run: git diff --exit-code -- gradle/verification-metadata.xml
       - name: Check scanner, push dependencies and allowed variants
         run: |
           for variant in krotriPlay krotriGithub krotriFdroid kyGithub kyFdroid; do
@@ -100,6 +103,7 @@ jobs:
           path: /usr/local/lib/android/sdk/system-images/android-35/google_apis/x86_64
           key: android-sysimg-api35-google_apis-x86_64-v1
       # Compile while the fixtures run and the emulator boots; the device run reuses the outputs.
+      # Never add --write-verification-metadata here: CI must fail on an unrecorded artifact.
       - name: Start debug build
         # The step shell runs with -e, so the failure is caught: an unwritten marker would hang the device step.
         run: (rc=0; ./gradlew --no-daemon assemble${{ matrix.variant }}Debug assemble${{ matrix.variant }}DebugAndroidTest || rc=$?; echo "$rc" > "$RUNNER_TEMP/prebuild.rc") > "$RUNNER_TEMP/prebuild.log" 2>&1 &
