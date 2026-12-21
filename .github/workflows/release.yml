@@ -20,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       # No Gradle cache: a release must not restore state another ref wrote.
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -27,10 +28,34 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      - name: Tag matches versionName
+      - name: Tag matches versionName and is on main
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          [[ "$GITHUB_REF_NAME" == "v$name" ]] || { echo "tag $GITHUB_REF_NAME != versionName $name"; exit 1; }
+          set -euo pipefail
+          if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "Release tag '${TAG}' must match vX.Y.Z or vX.Y.Z.W." >&2
+            exit 1
+          fi
+          version_name=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*$/\1/p' app/build.gradle.kts)
+          if [ -z "${version_name}" ] || [ "$(printf '%s\n' "${version_name}" | wc -l)" -ne 1 ]; then
+            echo "Cannot read unique versionName from app/build.gradle.kts." >&2
+            exit 1
+          fi
+          if [ "${TAG}" != "v${version_name}" ]; then
+            echo "Release tag '${TAG}' does not match app/build.gradle.kts versionName '${version_name}'." >&2
+            exit 1
+          fi
+          sha=$(git rev-parse HEAD)
+          if ! git rev-parse --verify refs/remotes/origin/main >/dev/null 2>&1; then
+            echo "refs/remotes/origin/main is missing; refusing to sign." >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "${sha}" refs/remotes/origin/main; then
+            echo "Tagged commit ${sha} (${TAG}) is not on origin/main." >&2
+            exit 1
+          fi
+          echo "Verified ${TAG} matches versionName ${version_name} on origin/main (${sha})."
       - name: Check both stores and stage Krotri Play notes
         run: |
           notes=$(python3 scripts/release-notes.py)
