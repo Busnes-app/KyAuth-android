@@ -1,6 +1,8 @@
 package org.kysecurity.authenticator
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -26,6 +28,7 @@ import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.pairing.PushCredential
 import org.kysecurity.authenticator.pairing.PushStore
 import org.kysecurity.authenticator.security.AppLockManager
+import java.security.KeyPairGenerator
 
 /** Two paired servers in one KyAuth. Fake unlocked state; does not simulate biometric authentication. */
 @RunWith(AndroidJUnit4::class)
@@ -130,19 +133,21 @@ class MultiServerTest {
         assertEquals(2, PairingStore(context).accounts().size)
     }
 
-    @Test fun unpairingDeletesAKeyAnEarlierDeletionMissed() {
-        val store = PairingStore(context)
-        val missed = store.stageKey(b.id) // as a re-pair whose old key could not be deleted leaves it
+    @Test fun unpairingDeletesAKeyAnEarlierDeletionMissed() = shown { activity, _ ->
+        // Left after the start's own cleanup, as by a re-pair whose old key could not be deleted.
+        val missed = PairingStore(context).stageKey(b.id)
         try {
-            shown { activity, _ ->
-                DeviceSigningKey.publicKeyBase64(missed) // after the start's own cleanup
-                call(
-                    activity, "finishUnpair",
-                    DeviceRevokeClient.Outcome::class.java to DeviceRevokeClient.Outcome.FAILED,
-                    PairedAccount::class.java to b, String::class.java to null,
-                )
-                assertNull(DeviceSigningKey.existingPublicKeyBase64(missed))
-            }
+            // A real device key would need a screen lock, which this class runs without.
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
+                initialize(KeyGenParameterSpec.Builder(DeviceSigningKey.alias(missed), KeyProperties.PURPOSE_SIGN).build())
+            }.generateKeyPair()
+            assertNotNull(DeviceSigningKey.existingPublicKeyBase64(missed))
+            call(
+                activity, "finishUnpair",
+                DeviceRevokeClient.Outcome::class.java to DeviceRevokeClient.Outcome.FAILED,
+                PairedAccount::class.java to b, String::class.java to null,
+            )
+            assertNull(DeviceSigningKey.existingPublicKeyBase64(missed))
         } finally {
             DeviceSigningKey.deleteKey(missed)
         }
