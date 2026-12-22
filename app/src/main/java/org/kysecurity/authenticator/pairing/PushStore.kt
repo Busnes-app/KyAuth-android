@@ -13,13 +13,22 @@ import org.kysecurity.authenticator.security.PushKeyWrap
  * connector instance named by that id, the registered credential (only what KyIdentity acknowledged
  * with a 2xx), the refresh-pending flag and the FCM push keys.
  */
-class PushStore(context: Context) {
-    private val appContext = context.applicationContext ?: context
+class PushStore internal constructor(
+    private val prefsProvider: () -> SharedPreferences,
+    private val pairings: PairingStore,
+    private val seal: (ByteArray) -> String = PushKeyWrap::seal,
+    private val open: (String) -> ByteArray = PushKeyWrap::open,
+) {
+    constructor(context: Context) : this(provider(context), PairingStore(context))
+
     // Resolved on each use so a holder can never outlive Android's SharedPreferences cache entry.
-    private val preferences: SharedPreferences get() = appContext.getSharedPreferences("push", Context.MODE_PRIVATE)
+    private val preferences: SharedPreferences get() = prefsProvider()
 
     init {
-        synchronized(LOCK) { migrate(PairingStore(appContext)) }
+        synchronized(LOCK) {
+            migrate(pairings)
+            adoptStaged()
+        }
     }
 
     var transport: String
@@ -46,13 +55,49 @@ class PushStore(context: Context) {
 
     /** [id]'s FCM push keys, or null for a pairing made before KyAuth sent them. */
     fun fcmKeys(id: String): PushKeys? = preferences.getString("$id/fcm_keys", null)
-        ?.let { sealed -> runCatching { PushKeys.decode(String(PushKeyWrap.open(sealed), Charsets.UTF_8)) }.getOrNull() }
+        ?.let { sealed -> runCatching { PushKeys.decode(String(open(sealed), Charsets.UTF_8)) }.getOrNull() }
 
     /** Fresh FCM keys for a pairing: no other pairing's, and no earlier pairing's, open its pushes. */
     fun newFcmKeys(id: String): PushKeys = synchronized(LOCK) {
         PushKeys.generate().also { keys ->
-            preferences.edit().putString("$id/fcm_keys", PushKeyWrap.seal(keys.encode().toByteArray(Charsets.UTF_8))).commit()
+            preferences.edit().putString("$id/fcm_keys", sealed(keys)).commit()
         }
+    }
+
+    private fun sealed(keys: PushKeys) = seal(keys.encode().toByteArray(Charsets.UTF_8))
+
+    /**
+     * Fresh FCM keys for the pairing under way with device key [keyId], and [credential] as its server
+     * is to hold it. Kept beside [id]'s current ones, which open its pushes until [adoptStaged].
+     */
+    fun stageRegistration(id: String, keyId: String, credential: PushCredential): PushCredential = synchronized(LOCK) {
+        val keys = PushKeys.generate()
+        val offered = if (credential.transport == FCM) credential.withKeys(keys) else credential
+        val saved = preferences.edit().putCredential("$id/next", offered)
+            .putString("$id/next_fcm_keys", sealed(keys)).putString("$id/next_key", keyId).commit()
+        check(saved) { "The pairing could not be saved on this phone." }
+        offered
+    }
+
+    /** Makes staged push state current once its pairing is saved. Runs at every start too, so a death after the save loses no push. */
+    fun adoptStaged(): Unit = synchronized(LOCK) {
+        if (stagedIds().isEmpty()) return
+        for (paired in pairings.accounts()) {
+            val id = paired.id
+            if (preferences.getString("$id/next_key", null) != paired.keyId) continue
+            preferences.edit().putString("$id/fcm_keys", preferences.getString("$id/next_fcm_keys", null)).commit()
+            preferences.credential("$id/next")?.let { markRegistered(id, it) }
+            discardStaged(id)
+        }
+    }
+
+    /** Drops the push state of pairings that were never saved. Not for use during a pairing. */
+    fun discardStaged(): Unit = synchronized(LOCK) { stagedIds().forEach(::discardStaged) }
+
+    private fun stagedIds() = preferences.all.keys.filter { it.endsWith("/next_key") }.map { it.removeSuffix("/next_key") }
+
+    private fun discardStaged(id: String) {
+        preferences.edit().putCredential("$id/next", null).remove("$id/next_fcm_keys").remove("$id/next_key").commit()
     }
 
     /** Keys for an FCM refresh. A pairing that has none gets them now, so the refresh upgrades it to sealed pushes. */
@@ -184,6 +229,11 @@ class PushStore(context: Context) {
         .putString("${prefix}_auth", credential?.auth)
 
     private companion object {
+        fun provider(context: Context): () -> SharedPreferences {
+            val appContext = context.applicationContext ?: context
+            return { appContext.getSharedPreferences("push", Context.MODE_PRIVATE) }
+        }
+
         // Services and the activity write from different threads; reconcile must see one state.
         val LOCK = Any()
         val OLD_KEYS = listOf("up", "broken", "registered", "refresh_pending", "fcm_keys")

@@ -37,7 +37,7 @@
     <string name="totp_short_key">Short key: this service issued fewer than 128 bits. Codes still work.</string>
     <string name="totp_expiry">Tap to copy  ·  expires in %1$d s</string>
     <string name="cancel">Cancel</string>
-    <string name="pairing_failed_key_replaced" tools:ignore="StringFormatCount">Pairing failed: %3$s. This phone had already replaced its device key, so it is no longer paired with %2$s. Pair it again.</string>
+    <string name="pairing_failed_old_kept" tools:ignore="StringFormatCount">Pairing failed: %3$s. Your existing pairing was kept. If its sign-in requests stop working, pair again with %2$s.</string>
     <string name="attested_strongbox">Attested: StrongBox</string>
     <string name="attested_tee">Attested: TEE</string>
     <string name="attested_none">Not attested. Pair again to attest this phone.</string>

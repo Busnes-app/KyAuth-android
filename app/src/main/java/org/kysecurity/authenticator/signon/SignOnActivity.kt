@@ -105,7 +105,7 @@ class SignOnActivity : AppCompatActivity() {
     }
 
     private fun approve(request: SignOnRequest.Proceed) {
-        val signature = runCatching { DeviceSigningKey.initSignature(request.paired.id) }.getOrElse {
+        val signature = runCatching { DeviceSigningKey.initSignature(request.paired.keyId) }.getOrElse {
             fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "The device key is unavailable. Re-pair ${BuildConfig.BRAND_NAME}.")
             return
         }

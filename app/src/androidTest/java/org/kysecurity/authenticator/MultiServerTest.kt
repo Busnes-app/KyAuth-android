@@ -100,6 +100,18 @@ class MultiServerTest {
         }
     }
 
+    @Test fun aLateUnpairAnswerKeepsAPairingReplacedMeanwhile() {
+        PairingStore(context).save(b.copy(repairedKeyId = "k2")) // re-paired: the same id and device id, another key
+        shown { activity, _ ->
+            call(
+                activity, "finishUnpair",
+                DeviceRevokeClient.Outcome::class.java to DeviceRevokeClient.Outcome.REVOKED,
+                PairedAccount::class.java to b, String::class.java to null,
+            )
+        }
+        assertEquals(listOf(a.keyId, "k2"), PairingStore(context).accounts().map { it.keyId })
+    }
+
     @Test fun unpairingOneServerKeepsTheOther() {
         val push = PushStore(context)
         val up = PushCredential(PushCredential.UNIFIED_PUSH, "https://push.example.net/a", "p256dh", "auth")

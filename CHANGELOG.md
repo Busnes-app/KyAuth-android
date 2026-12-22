@@ -4,6 +4,8 @@
 
 - Place "Add server" inside the account card in Settings and open each brand's own privacy policy from About (`krotri.com/privacy.html` in Krotri Auth, `busnes.app/privacy.html` in KyAuth).
 - Refresh Gradle and build dependencies and increase the Android version code to `12`. No account, key or stored-data migration is required.
+- Pairing again with a server you already use keeps the old pairing until the new one is saved. A failed attempt no longer unpairs this phone.
+  Downgrading after pairing again may require another pairing.
 
 ## 0.6.2 — 2026-12-14
 
