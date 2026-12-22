@@ -1,0 +1,61 @@
+{
+  "min_sdk": 31,
+  "aab_sig_base": "RELEASE",
+  "artifacts": [
+    {
+      "output_key": "play_aab_sha256",
+      "kind": "aab",
+      "app_id": "org.kysecurity.authenticator",
+      "brand": "krotri",
+      "channel": "play",
+      "unsigned_name": "krotri-auth-{tag}-play-unsigned.aab",
+      "signed_name": "app-krotri-play-release.aab",
+      "expected_so": [
+        "base/lib/arm64-v8a/libdatastore_shared_counter.so",
+        "base/lib/armeabi-v7a/libdatastore_shared_counter.so",
+        "base/lib/x86/libdatastore_shared_counter.so",
+        "base/lib/x86_64/libdatastore_shared_counter.so"
+      ]
+    },
+    {
+      "output_key": "krotri_github_apk_sha256",
+      "kind": "apk",
+      "app_id": "org.kysecurity.authenticator",
+      "brand": "krotri",
+      "channel": "github",
+      "unsigned_name": "krotri-auth-{tag}-github-unsigned.apk",
+      "signed_name": "krotri-auth-{tag}-github.apk",
+      "expected_so": []
+    },
+    {
+      "output_key": "krotri_fdroid_apk_sha256",
+      "kind": "apk",
+      "app_id": "org.kysecurity.authenticator",
+      "brand": "krotri",
+      "channel": "fdroid",
+      "unsigned_name": "krotri-auth-{tag}-fdroid-unsigned.apk",
+      "signed_name": "krotri-auth-{tag}-fdroid.apk",
+      "expected_so": []
+    },
+    {
+      "output_key": "ky_github_apk_sha256",
+      "kind": "apk",
+      "app_id": "org.kysecurity.authenticator",
+      "brand": "ky",
+      "channel": "github",
+      "unsigned_name": "kyauth-{tag}-github-unsigned.apk",
+      "signed_name": "kyauth-{tag}-github.apk",
+      "expected_so": []
+    },
+    {
+      "output_key": "ky_fdroid_apk_sha256",
+      "kind": "apk",
+      "app_id": "org.kysecurity.authenticator",
+      "brand": "ky",
+      "channel": "fdroid",
+      "unsigned_name": "kyauth-{tag}-fdroid-unsigned.apk",
+      "signed_name": "kyauth-{tag}-fdroid.apk",
+      "expected_so": []
+    }
+  ]
+}

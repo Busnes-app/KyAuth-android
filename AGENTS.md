@@ -153,11 +153,9 @@ App/launcher assets use the Busnes.app-site Systems stamp family. Regenerate pla
 ## Release notes
 
 - `CHANGELOG.md` owns pending application release notes and upgrade impact. A version bump alone does not publish a release.
-- `release.yml` attaches verified assets to an existing release without changing its notes or
-  draft status; asset collisions fail without overwriting. A new release stays published.
-  Verified distribution files are retained as `release-assets` for seven days before publication.
+- `.github/workflows/release.yml` runs only via `workflow_dispatch` on `main` (`validate-and-build` → read-only `inspect-unsigned` → isolated `sign-and-publish` in `environment: release` → `publish-play`), pinning the signing cert in `gradle/release-signing-cert-sha256.txt` and using the byte-identical shared `scripts/release_verify.py` + `scripts/release_config.json`; full release contract, ZIP metadata rules, and halfway recovery live in [docs/play-store/qualification.md](docs/play-store/qualification.md).
 - For each version code, add separate English notes (1–500 characters) under
   `store/play/en-US/changelogs/` for Krotri Auth and `fastlane/metadata/android/en-US/changelogs/`
   for KyAuth. Name each file `<versionCode>.txt`. Only the Krotri notes go to Play.
-- Android CI runs `python3 scripts/release-notes.py` and `python3 scripts/test-release-publication.py`
-  before Gradle to check both listings, Play staging and GitHub publication behavior.
+- Android CI runs `python3 scripts/release-notes.py`, `python3 scripts/test-release-publication.py`,
+  and `python3 -m unittest discover -s scripts -p 'test_*.py' -v` before Gradle.
