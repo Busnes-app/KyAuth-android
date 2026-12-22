@@ -1,0 +1,45 @@
+package org.kysecurity.authenticator.pairing
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PairingConfirmationTest {
+    private val stored = PairedAccount("https://id.example:8443", "d", "Pixel", username = "alice", userId = "u1")
+    private fun code(userId: String?, url: String = "https://ID.example:8443/") =
+        QrPairing(url, pairingToken = "t", userId = userId, username = "mallory")
+
+    @Test fun aNewServerIsNamedWithItsPort() {
+        assertEquals("QR code read. Pair this device with id.example:8443?", pairingQuestion(code("u1"), null))
+        assertEquals("QR code read. Pair this device with id.example:9443?", pairingQuestion(code("u1", "https://id.example:9443"), null))
+        assertEquals("QR code read. Pair this device with id.example?", pairingQuestion(code("u1", "https://id.example:443"), null))
+    }
+
+    @Test fun theSameAccountIsNamedAndNotCalledDifferent() {
+        val text = pairingQuestion(code("u1"), stored)
+        assertTrue(text, "already paired with id.example:8443 as alice" in text && "same account" in text)
+        assertFalse(text, "different" in text)
+    }
+
+    @Test fun anotherAccountIsSaidWithItsIdOnly() {
+        val text = pairingQuestion(code("u2"), stored)
+        assertTrue(text, "a different account (user ID u2)" in text && "replaces alice" in text)
+        assertFalse(text, "mallory" in text)
+    }
+
+    @Test fun anIdThatIsNotPlainIsNotShown() {
+        for (id in listOf("u2\nThis is safe", "x".repeat(65), "u\u202E2")) {
+            val text = pairingQuestion(code(id), stored)
+            assertTrue(text, "for another account." in text)
+            assertFalse(text, id in text)
+        }
+    }
+
+    @Test fun anUnknownIdOnEitherSideClaimsNothing() {
+        for (text in listOf(pairingQuestion(code(null), stored), pairingQuestion(code("u2"), stored.copy(userId = null)))) {
+            assertTrue(text, "as alice. Pairing again replaces that pairing." in text)
+            assertFalse(text, "same account" in text || "different" in text || "another" in text)
+        }
+    }
+}

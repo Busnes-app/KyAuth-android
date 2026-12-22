@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Binder
 import android.os.Parcel
+import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.concurrent.CountDownLatch
@@ -16,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.authenticator.pairing.PairedAccount
+import org.kysecurity.authenticator.pairing.PairingStore
 
 @RunWith(AndroidJUnit4::class)
 class SignOnResponseBindingTest {
@@ -61,5 +63,31 @@ class SignOnResponseBindingTest {
         // The test install is unpaired, so the activity answers at once with "pair first".
         assertTrue(bound.called.await(10, TimeUnit.SECONDS))
         assertEquals(0, injected.calls.get())
+    }
+
+    private val asked = PairedAccount("https://id.example.com", "d", "P", "alice", "u1", canSignOn = true)
+
+    private fun launchWhilePairedAs(stored: PairedAccount, body: (Spy) -> Unit) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val request = SignOnRequest.Proceed(TrustedCaller("org.kysecurity.mail", "KyPost"), "kypost", "https://mail.example.com", null, asked)
+        val spy = Spy()
+        PairingStore(context).save(stored)
+        try {
+            val intent = Intent(context, SignOnActivity::class.java)
+                .putExtra(SignOnActivity.EXTRA_REQUEST, PendingSignOn.issue(SignOnHandoff(request, spy.response())))
+            ActivityScenario.launch<SignOnActivity>(intent).use { body(spy) }
+        } finally {
+            PairingStore(context).clear()
+        }
+    }
+
+    @Test
+    fun aRequestIsRefusedOnceItsPairingIsAnotherUsers() = launchWhilePairedAs(asked.copy(username = "bob", userId = "u2")) {
+        assertTrue(it.called.await(10, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun aRePairOfTheSameUserKeepsTheRequestOpen() = launchWhilePairedAs(asked.copy(deviceId = "d2", repairedKeyId = "k2")) {
+        assertEquals(0, it.calls.get()) // the prompt is showing; closing it answers "cancelled"
     }
 }

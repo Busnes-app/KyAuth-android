@@ -62,6 +62,8 @@ import org.kysecurity.authenticator.pairing.ManualPairingRoute
 import org.kysecurity.authenticator.pairing.ManualPairingRouter
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingAttempt
+import org.kysecurity.authenticator.pairing.pairingQuestion
+import org.kysecurity.authenticator.pairing.serverName
 import org.kysecurity.authenticator.pairing.PairingClient
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.pairing.QrPairing
@@ -91,7 +93,6 @@ import org.kysecurity.authenticator.totp.TotpGenerator
 import org.kysecurity.authenticator.totp.TotpUriParser
 import org.kysecurity.authenticator.totp.WeakTotpSecretException
 import java.io.File
-import java.net.URI
 import java.util.UUID
 import java.util.concurrent.Executor
 import kotlin.math.max
@@ -495,10 +496,11 @@ class MainActivity : AppCompatActivity() {
     private fun showPairingConfirmation(pairing: QrPairing) {
         // Checked before anything is created: the proof request needs it.
         if (!pairing.pairingToken.isNullOrBlank() && pairing.userId.isNullOrBlank()) return showPairingError(NEEDS_USER_ID)
-        val host = runCatching { URI(pairing.serverUrl).host }.getOrNull().orEmpty()
+        val server = runCatching { serverName(pairing.serverUrl) }.getOrElse { return showPairingError(it.message ?: "Pairing failed") }
+        val existing = store.accounts().firstOrNull { MfaMessage.origin(it.serverUrl) == MfaMessage.origin(pairing.serverUrl) }
         AlertDialog.Builder(this)
             .setTitle(branded(R.string.pairing_title))
-            .setMessage("QR code read. Pair this device with $host?")
+            .setMessage(pairingQuestion(pairing, existing))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Pair") { _, _ ->
                 // Resolved first, so a missing endpoint never spends the pairing token.
@@ -512,7 +514,7 @@ class MainActivity : AppCompatActivity() {
                     return@setPositiveButton
                 }
                 authenticateWithBiometrics(
-                    reason = "Pair with $host",
+                    reason = "Pair with $server",
                     onSuccess = {
                         if (!pairingInProgress.compareAndSet(false, true)) {
                             showPairingError(ACCOUNT_BUSY)
@@ -522,6 +524,7 @@ class MainActivity : AppCompatActivity() {
                         renderContent()
                         Thread {
                             val rePair = runCatching { store.accounts().any { it.id == id } }.getOrDefault(false)
+                            val alreadyUnconfirmed = runCatching { store.rePairUnconfirmed(id) }.getOrDefault(false)
                             val result = runCatching {
                                 val credential = if (transport == PushCredential.UNIFIED_PUSH) checkNotNull(unifiedPush) else ChannelPush.fcmCredential()
                                     .getOrElse { throw IllegalStateException(branded(R.string.fcm_unavailable, it.message ?: it.javaClass.simpleName), it) }
@@ -552,6 +555,8 @@ class MainActivity : AppCompatActivity() {
                                 }.onFailure {
                                     val reason = it.message ?: "Pairing failed"
                                     if (!rePair) return@onFailure showPairingError(reason)
+                                    // Told below. An earlier attempt nobody saw end keeps its notice, and so does this one with no window left.
+                                    if (shown && !alreadyUnconfirmed) store.rePairSettled(id)
                                     val kept = branded(R.string.pairing_failed_old_kept, reason.trimEnd('.'))
                                     showPairingError(kept)
                                     if (shown && showsVault()) toast(kept) // the user went back: enrolment does not show it
@@ -837,7 +842,10 @@ class MainActivity : AppCompatActivity() {
         }
         headerRow.addView(headerTitle)
         headerRow.addView(addButton)
-        if (!demo) store.accounts().let { all -> all.forEach { renderPushBanner(container, it, named = all.size > 1) } }
+        if (!demo) store.accounts().let { all -> all.forEach {
+            renderRePairNotice(container, it, named = all.size > 1)
+            renderPushBanner(container, it, named = all.size > 1)
+        } }
         container.addView(headerRow)
         if (account != null) renderPendingChallenge(container, account)
 
@@ -1484,6 +1492,22 @@ class MainActivity : AppCompatActivity() {
         renderContent()
     }
 
+    /** KyAuth died while re-pairing [account], so its server may already expect the key that attempt made. */
+    private fun rePairNotice(account: PairedAccount): String? =
+        if (pairingInProgress.get() || !store.rePairUnconfirmed(account.id)) null else branded(R.string.re_pair_unconfirmed)
+
+    private fun renderRePairNotice(container: LinearLayout, account: PairedAccount, named: Boolean) {
+        val notice = rePairNotice(account) ?: return
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBackground()
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        banner.addView(statusMessage(Status.WARNING, if (named) "${serverName(account)}: $notice" else notice))
+        banner.addView(primaryButton("Pair again").apply { setOnClickListener { requestPairing() } }, fullWidthParams())
+        container.addView(banner, fullWidthParams(bottom = 16))
+    }
+
     private fun renderPushBanner(container: LinearLayout, account: PairedAccount, named: Boolean) {
         val push = PushStore(this)
         val broken = push.broken(account.id)
@@ -1739,6 +1763,7 @@ class MainActivity : AppCompatActivity() {
         })
         accountSection.addView(message(attestationSummary(account.attestedLevel, account.bootState, account.attestationReason) { branded(it) }))
         accountSection.addView(pushStatus(account))
+        rePairNotice(account)?.let { accountSection.addView(statusMessage(Status.WARNING, it)) }
         if (account.canSignOn && systemAccount == null) {
             accountSection.addView(secondaryButton("Restore system account").apply {
                 setOnClickListener {
@@ -2451,6 +2476,8 @@ class MainActivity : AppCompatActivity() {
                 SecurityWipe.clearPush(this)
                 clearPairing()
             }
+            // Keys an earlier deletion missed. No attempt can start before this ends: pairings are claimed on this thread.
+            if (!pairingInProgress.get()) runCatching { PairingAttempt(store, PushStore(this)).cleanUp() }
         }
         when (outcome) {
             DeviceRevokeClient.Outcome.REVOKED -> toast("Removed from ${BuildConfig.IDENTITY_NAME}")
@@ -2492,7 +2519,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** `host[:port]` of [account]'s server, as the request card shows it. */
-    private fun serverName(account: PairedAccount) = MfaMessage.origin(account.serverUrl).substringAfter("://")
+    private fun serverName(account: PairedAccount) = serverName(account.serverUrl)
 
     /** Removes one pairing locally: its key, push registration, request and entry. Its UnifiedPush instance stays, for a re-pair. */
     private fun forgetPairing(id: String) {

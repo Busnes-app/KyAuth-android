@@ -61,6 +61,10 @@ class SignOnActivity : AppCompatActivity() {
             fail(AccountManager.ERROR_CODE_BAD_REQUEST, "Pair ${BuildConfig.BRAND_NAME} with ${BuildConfig.IDENTITY_NAME} first.")
             return
         }
+        if (!request.stillFor(paired)) {
+            fail(AccountManager.ERROR_CODE_BAD_REQUEST, "${BuildConfig.BRAND_NAME} is now paired with another account. Start the sign-in again.")
+            return
+        }
         if (!paired.canSignOn) {
             fail(AccountManager.ERROR_CODE_BAD_REQUEST, "Sign-in was not enabled for this phone when it was paired. Turn it on at the ${BuildConfig.IDENTITY_NAME} devices page, then unpair ${BuildConfig.BRAND_NAME} and pair it again.")
             return

@@ -20,6 +20,7 @@ import org.junit.runner.RunWith
 import org.kysecurity.authenticator.mfa.MfaChallenge
 import org.kysecurity.authenticator.mfa.MfaPushChallengeStore
 import org.kysecurity.authenticator.pairing.DeviceRevokeClient
+import org.kysecurity.authenticator.pairing.DeviceSigningKey
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.pairing.PushCredential
@@ -110,6 +111,41 @@ class MultiServerTest {
             )
         }
         assertEquals(listOf(a.keyId, "k2"), PairingStore(context).accounts().map { it.keyId })
+    }
+
+    @Test fun anInterruptedRePairIsToldNextToItsPairing() {
+        PairingStore(context).rePairSent(b.id)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                fun notices() = texts(activity.window.decorView).filter { "may have stopped working" in it }
+                assertTrue(notices().toString(), notices().single().contains("b.example:8443: "))
+                MainActivity::class.java.getDeclaredField("activeTab").apply { isAccessible = true }.set(activity, MainActivity.Tab.SETTINGS)
+                call(activity, "renderContent")
+                assertEquals(1, notices().size)
+                PairingStore(context).save(b.copy(repairedKeyId = "k2")) // a later re-pair succeeded
+                call(activity, "renderContent")
+                assertEquals(emptyList<String>(), notices())
+            }
+        }
+        assertEquals(2, PairingStore(context).accounts().size)
+    }
+
+    @Test fun unpairingDeletesAKeyAnEarlierDeletionMissed() {
+        val store = PairingStore(context)
+        val missed = store.stageKey(b.id) // as a re-pair whose old key could not be deleted leaves it
+        try {
+            shown { activity, _ ->
+                DeviceSigningKey.publicKeyBase64(missed) // after the start's own cleanup
+                call(
+                    activity, "finishUnpair",
+                    DeviceRevokeClient.Outcome::class.java to DeviceRevokeClient.Outcome.FAILED,
+                    PairedAccount::class.java to b, String::class.java to null,
+                )
+                assertNull(DeviceSigningKey.existingPublicKeyBase64(missed))
+            }
+        } finally {
+            DeviceSigningKey.deleteKey(missed)
+        }
     }
 
     @Test fun unpairingOneServerKeepsTheOther() {

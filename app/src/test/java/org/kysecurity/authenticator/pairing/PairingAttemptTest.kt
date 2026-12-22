@@ -1,6 +1,7 @@
 package org.kysecurity.authenticator.pairing
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -136,6 +137,59 @@ class PairingAttemptTest {
         assertEquals(3, dead.keystore.size)
         assertEquals(oldA, dead.working(A)) // a push can arrive before KyAuth is opened
         assertNothingChanged(dead.started())
+    }
+
+    @Test fun deathBetweenTheServersAnswerAndTheSaveIsToldUntilARePairSucceeds() {
+        lateinit var dead: Phone
+        val id = PairedAccount.LEGACY_ID
+        phone.pair(A, "dev-a") { dead = phone.died() }
+        assertFalse(phone.store.rePairUnconfirmed(id)) // this one was saved
+        assertOldPairingSurvives(dead)
+        assertTrue(dead.store.rePairUnconfirmed(id))
+        assertEquals(listOf(id), dead.store.accounts().map { it.id }.filter(dead.store::rePairUnconfirmed)) // only that pairing
+        dead.failGeneration = true
+        assertThrows(IllegalStateException::class.java) { dead.pair(A, "dev-a") }
+        assertTrue(dead.died().started().store.rePairUnconfirmed(id))
+        dead.failGeneration = false
+        dead.pair(A, "dev-a")
+        assertFalse(dead.died().store.rePairUnconfirmed(id))
+        assertARepaired(dead)
+    }
+
+    @Test fun anAttemptTheServerNeverSawIsNotUnconfirmed() {
+        lateinit var dead: Phone
+        phone.onGenerated = { dead = phone.died() }
+        phone.pair(A, "dev-a")
+        assertFalse(dead.store.rePairUnconfirmed(PairedAccount.LEGACY_ID))
+        phone.onGenerated = {}
+        phone.pair("https://c.example", "dev-c") { dead = phone.died() } // a first pairing has nothing to warn about
+        assertTrue(dead.store.accounts().none { dead.store.rePairUnconfirmed(it.id) })
+    }
+
+    @Test fun aFailureStaysUnconfirmedUntilTheUserWasTold() {
+        val id = PairedAccount.LEGACY_ID
+        assertThrows(IOException::class.java) { phone.pair(A, "dev-a") { throw IOException("timeout") } }
+        assertTrue(phone.store.rePairUnconfirmed(id))
+        phone.store.rePairSettled(id)
+        assertFalse(phone.died().store.rePairUnconfirmed(id))
+    }
+
+    @Test fun aFailedSaveKeepsARePairUnconfirmed() {
+        assertThrows(IllegalStateException::class.java) { phone.pair(A, "dev-a") { phone.pairingPrefs.failingCommits = 1 } }
+        assertTrue(phone.store.rePairUnconfirmed(PairedAccount.LEGACY_ID))
+    }
+
+    @Test fun unpairForgetsTheUnconfirmedRePairAndLeavesNoKey() {
+        phone.onDelete = { false }
+        phone.pair(A, "dev-a")
+        assertThrows(IOException::class.java) { phone.pair(A, "dev-a") { throw IOException("timeout") } }
+        val id = PairedAccount.LEGACY_ID
+        phone.store.remove(id) // its own key could not be deleted either
+        phone.onDelete = { true }
+        phone.attempt().cleanUp()
+        assertFalse(phone.store.rePairUnconfirmed(id))
+        assertEquals(oldB, phone.working(B))
+        assertNoLeftovers(phone)
     }
 
     @Test fun deathAfterSavingKeepsTheNewPairing() {

@@ -4,7 +4,9 @@ package org.kysecurity.authenticator.pairing
  * One pairing, first or repeated. A repeated one leaves the stored pairing complete (device key, push
  * keys and entry) until the server has accepted the new one and [PairingStore.save] has replaced it in
  * one commit; only then is the old key deleted. A failure or process death before that leaves the old
- * pairing stored, and [cleanUp] removes what the attempt made.
+ * pairing stored, and [cleanUp] removes what the attempt made. The server may have switched to the new
+ * key by then: after a failure the caller says so and calls [PairingStore.rePairSettled]; after a
+ * process death [PairingStore.rePairUnconfirmed] stays true.
  */
 class PairingAttempt(
     private val store: PairingStore,
@@ -24,7 +26,9 @@ class PairingAttempt(
         val paired = try {
             val keyId = store.stageKey(id)
             val offered = push.stageRegistration(id, keyId, credential)
-            register(keys.regenerate(keyId, challenge), offered)
+            val key = keys.regenerate(keyId, challenge)
+            store.rePairSent(id)
+            register(key, offered)
                 .copy(id = id, repairedKeyId = keyId.takeIf { it != id })
                 .also(store::save)
         } catch (e: Exception) {

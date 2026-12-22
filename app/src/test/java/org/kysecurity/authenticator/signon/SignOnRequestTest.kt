@@ -93,6 +93,15 @@ class SignOnRequestTest {
     }
 
     @Test
+    fun stillFor_onlyTheSameUserAtTheSameServer() {
+        val request = decideSignOn(caller, "kypost", relay, null, paired) as SignOnRequest.Proceed
+        assertTrue(request.stillFor(paired.copy(deviceId = "dev-2", username = "alice2", repairedKeyId = "k2")))
+        assertTrue(!request.stillFor(paired.copy(userId = "u2")))
+        assertTrue(!request.stillFor(paired.copy(userId = null)))
+        assertTrue(!request.stillFor(paired.copy(serverUrl = "https://id.example.com:8443")))
+    }
+
+    @Test
     fun cleanup_onlyWhenReadSucceededAndBadRequest() {
         val bad = SignOnRequest.Refuse(AccountManager.ERROR_CODE_BAD_REQUEST, "x")
         assertTrue(cleanupAfterRefusal(true, bad))
