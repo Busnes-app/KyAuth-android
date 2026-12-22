@@ -138,24 +138,29 @@ android {
             dimension = "brand"
             isDefault = true
             applyBrand("krotri", krotriBrand)
+            manifestPlaceholders["kyBrand"] = "krotri"
         }
         create("ky") {
             dimension = "brand"
             applyBrand("ky", kyBrand)
+            manifestPlaceholders["kyBrand"] = "ky"
         }
         create("play") {
             dimension = "channel"
             isDefault = true
             buildConfigField("boolean", "HAS_FCM", "true")
+            manifestPlaceholders["kyChannel"] = "play"
         }
         // GitHub and F-Droid channels ship no Google code: UnifiedPush only, zxing for QR.
         create("github") {
             dimension = "channel"
             buildConfigField("boolean", "HAS_FCM", "false")
+            manifestPlaceholders["kyChannel"] = "github"
         }
         create("fdroid") {
             dimension = "channel"
             buildConfigField("boolean", "HAS_FCM", "false")
+            manifestPlaceholders["kyChannel"] = "fdroid"
         }
     }
 

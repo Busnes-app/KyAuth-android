@@ -22,6 +22,12 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.KyAuth">
+        <meta-data
+            android:name="org.kysecurity.release.brand"
+            android:value="${kyBrand}" />
+        <meta-data
+            android:name="org.kysecurity.release.channel"
+            android:value="${kyChannel}" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

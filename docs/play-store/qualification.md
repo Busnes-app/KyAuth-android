@@ -16,10 +16,7 @@ one-time codes and tokens out of the report.
 3. Confirm the Firebase project and Play signing certificate with the operator.
    Check the attestation configuration against the certificate on an installed
    Play build. The upload certificate and Play app signing certificate can differ.
-4. Use the approved release process. Pushing a matching version tag can publish
-   the GitHub release and upload to Play internal testing. Never use a tag for a
-   rehearsal. Check the internal track even after a successful job because the
-   workflow permits manual upload when Play credentials are absent.
+4. Use the approved release process: dispatch `.github/workflows/release.yml` on `main` with the `version` input (never push release tags by hand; never use a dispatch for a rehearsal). `release.yml` does not re-run unit tests or lint (those run in `android.yml`); it builds all five unsigned artifacts, inspects them in read-only `inspect-unsigned`, and signs/attests/tags/publishes in isolated `environment: release` (pinning the certificate SHA-256 in `gradle/release-signing-cert-sha256.txt`), followed by `publish-play` to Play internal testing. Check the internal track even after a successful job because `publish-play` permits manual upload when Play credentials are absent.
 
 ## On the phone
 

@@ -40,6 +40,7 @@ jobs:
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - run: scripts/check-no-binaries.sh
       - run: python3 scripts/test-release-publication.py
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
       - run: python3 scripts/release-notes.py
       # Never add --write-verification-metadata here: CI must fail on an unrecorded artifact.
       # Release APKs are unsigned here: the build signs only when the KYAUTH_* signing material exists.
