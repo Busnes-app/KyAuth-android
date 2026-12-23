@@ -102,10 +102,10 @@ faking unlock; its initial-content and cross-window lock assertions stay intact.
 UI tests using `ShowOverKeyguard` wake and dismiss the unsecured keyguard before
 each test, with a bounded wait for dismissal; secure devices keep their credential
 and skip dismissal. Clipboard
-assertions require real window focus and read the actual clipboard. Countdown
-assertions use activity state without requiring clipboard access. A local
-SystemUI failure does not establish the cause of a hosted focus failure; timeout
-diagnostics record the current focus owner.
+assertions read the actual clipboard without window focus: the test briefly takes
+the shell's `READ_CLIPBOARD_IN_BACKGROUND` permission, because an emulator can lose
+the focus event, and first checks that the read itself works. Countdown
+assertions use activity state without requiring clipboard access.
 
 ## Outstanding security work
 
