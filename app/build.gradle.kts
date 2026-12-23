@@ -245,7 +245,7 @@ dependencies {
         "androidLintTool"("org.bouncycastle:bcpkix-jdk18on:1.87")
         "androidLintTool"("org.bouncycastle:bcutil-jdk18on:1.87")
     }
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("com.google.android.material:material:1.14.0")
     implementation("androidx.biometric:biometric:1.4.0")
@@ -256,7 +256,7 @@ dependencies {
     implementation("com.google.crypto.tink:tink:1.24.0")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20260814")
+    testImplementation("org.json:json:20261213")
     // Fuzz tests (TotpUriParserFuzzTest). Jazzer's @FuzzTest is JUnit 5, so unit tests run on the
     // JUnit Platform and the JUnit 4 tests on the vintage engine. A plain run replays the seeds.
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
