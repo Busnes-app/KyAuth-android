@@ -1630,7 +1630,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCheckOutcome(outcome: PairingCheck.Outcome) = when (outcome) {
         is PairingCheck.Outcome.Confirmed -> toast("Pairing with ${serverName(outcome.account)} confirmed")
-        is PairingCheck.Outcome.NotPaired -> notice("Not paired", if (outcome.kept) R.string.check_not_paired_kept else R.string.check_not_paired)
+        // Never "not paired" while a pending key is kept: the server may hold it under a new device ID.
+        is PairingCheck.Outcome.NotPaired ->
+            if (outcome.kept) notice("Not confirmed yet", R.string.check_not_paired_kept) else notice("Not paired", R.string.check_not_paired)
         PairingCheck.Outcome.ClockWrong -> notice("Not confirmed yet", R.string.check_clock_wrong)
         PairingCheck.Outcome.KeyGone -> notice("Not confirmed yet", R.string.check_key_gone)
         PairingCheck.Outcome.Unclear -> notice("Not confirmed yet", R.string.check_unclear)
