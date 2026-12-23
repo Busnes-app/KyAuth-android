@@ -3,8 +3,10 @@ package org.kysecurity.authenticator.mfa
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.kysecurity.authenticator.pairing.PairedAccount
+import org.kysecurity.authenticator.pairing.PendingPairing
 
 class IncomingPushTest {
     private val account = PairedAccount("https://id.example.com", "d-456", "Pixel", "alice", "u-123")
@@ -50,5 +52,29 @@ class IncomingPushTest {
         assertNull(IncomingPush.jsonData("""{"challengeId":1}""".toByteArray()))
         assertNull(IncomingPush.jsonData("""{"a":{"b":"c"}}""".toByteArray()))
         assertNull(IncomingPush.jsonData("not json".toByteArray()))
+    }
+
+    // ---- Which pairing may answer a stored request.
+
+    private val pending = PendingPairing(account.id, "k2", account.serverUrl, "u-789", null, "Pixel", deviceId = "d-789")
+    private fun request(deviceId: String, pairingId: String = account.id) = MfaChallenge(
+        "ch-1", decoyDigits = emptyList(), serverUrl = account.serverUrl, purpose = "login", expiresAtEpochMs = now, pairingId = pairingId, deviceId = deviceId,
+    )
+
+    @Test
+    fun aRequestIsAnsweredOnlyByTheDeviceItNames() {
+        assertEquals(account, IncomingPush.answering(request("d-456"), listOf(account), listOf(pending)))
+        assertEquals(pending.paired(), IncomingPush.answering(request("d-789"), listOf(account), listOf(pending)))
+        assertNull(IncomingPush.answering(request("d-789"), listOf(account), emptyList())) // its pending pairing was removed
+        assertNull(IncomingPush.answering(request("d-789"), listOf(account), listOf(pending.copy(deviceId = null))))
+        assertNull(IncomingPush.answering(request("d-456"), emptyList(), listOf(pending)))
+        assertNull(IncomingPush.answering(request("d-456", "p2"), listOf(account), listOf(pending)))
+        assertNull(IncomingPush.answering(request("d-789", "p2"), listOf(account), listOf(pending)))
+    }
+
+    /** An older version stored requests without a device ID; reading one fails, which drops it. */
+    @Test
+    fun aRequestThatNamesNoDeviceCannotExist() {
+        for (none in listOf("", " ")) assertThrows(IllegalArgumentException::class.java) { request(none) }
     }
 }

@@ -45,6 +45,7 @@ class MfaMessageTest {
             purpose = "login",
             expiresAtEpochMs = 1L,
             pairingId = "p1",
+            deviceId = "d1",
         )
         assertEquals(listOf("12", "42", "55", "88"), challenge.options())
     }

@@ -1,7 +1,7 @@
 package org.kysecurity.authenticator.pairing
 
-import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -17,6 +17,13 @@ class PairingStoreTest {
     fun roundTripsEveryField() {
         val other = PairedAccount("https://other.example", "d2", "Pixel", id = "p2")
         assertEquals(listOf(full, other), PairingStore.decode(PairingStore.encode(listOf(full, other))))
+    }
+
+    @Test
+    fun aRePairsKeyIdRoundTripsAndDefaultsToTheId() {
+        val repaired = full.copy(repairedKeyId = "k2")
+        assertEquals("k2", PairingStore.decode(PairingStore.encode(listOf(repaired))).single().keyId)
+        assertEquals("p1", PairingStore.decode(PairingStore.encode(listOf(full))).single().keyId)
     }
 
     @Test
@@ -99,39 +106,13 @@ class PairingStoreTest {
         assertNotEquals(oldIdentifier, held.deviceIdentifier(first.serverUrl))
     }
 
-    private class InMemoryPrefs : SharedPreferences {
-        private val data = LinkedHashMap<String, Any?>()
-
-        override fun getAll(): MutableMap<String, *> = LinkedHashMap(data)
-        override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
-        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
-        override fun getInt(key: String?, defValue: Int): Int = data[key] as? Int ?: defValue
-        override fun getLong(key: String?, defValue: Long): Long = data[key] as? Long ?: defValue
-        override fun getFloat(key: String?, defValue: Float): Float = data[key] as? Float ?: defValue
-        override fun getBoolean(key: String?, defValue: Boolean): Boolean = data[key] as? Boolean ?: defValue
-        override fun contains(key: String?): Boolean = key in data
-        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
-        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
-
-        override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
-            private var clear = false
-            private val updates = LinkedHashMap<String, Any?>()
-            private val removals = HashSet<String>()
-
-            override fun putString(key: String?, value: String?) = apply { if (key != null) { if (value == null) removals.add(key) else updates[key] = value } }
-            override fun putStringSet(key: String?, values: MutableSet<String>?) = this
-            override fun putInt(key: String?, value: Int) = apply { if (key != null) updates[key] = value }
-            override fun putLong(key: String?, value: Long) = apply { if (key != null) updates[key] = value }
-            override fun putFloat(key: String?, value: Float) = apply { if (key != null) updates[key] = value }
-            override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) updates[key] = value }
-            override fun remove(key: String?) = apply { if (key != null) { removals.add(key); updates.remove(key) } }
-            override fun clear() = apply { clear = true; updates.clear(); removals.clear() }
-            override fun commit(): Boolean { apply(); return true }
-            override fun apply() {
-                if (clear) data.clear()
-                removals.forEach { data.remove(it) }
-                data.putAll(updates)
-            }
-        }
+    @Test
+    fun onlyTheSameServerUserDeviceAndKeyAreTheSameDevice() {
+        val paired = PairedAccount("https://id.example", "d", "Pixel", username = "alice", userId = "u", canSignOn = true, repairedKeyId = "k")
+        assertTrue(paired.sameDevice(paired.copy(serverUrl = "https://ID.example:443/", username = "renamed", canSignOn = false)))
+        for (other in listOf(
+            paired.copy(serverUrl = "https://other.example"), paired.copy(userId = "v"), paired.copy(userId = null),
+            paired.copy(deviceId = "d2"), paired.copy(repairedKeyId = null), paired.copy(id = "p2"),
+        )) assertFalse(other.toString(), paired.sameDevice(other))
     }
 }

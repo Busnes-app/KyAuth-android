@@ -16,6 +16,8 @@ class PairingProofTest {
         """{"userId":"user-1","deviceName":"Pixel","deviceIdentifier":"inst-1","platform":"android","publicKey":"BAAA","pushToken":"tok","pushTransport":"fcm"}"""
             .toByteArray()
     private val response = "{\"success\":true,\"deviceId\":\"dev-1\",\"device\":{\"id\":\"dev-1\"}}\n".toByteArray()
+    /** What KyIdentity sends: the golden [response] is only about the proof. */
+    private val named = """{"success":true,"deviceId":"dev-1","device":{"id":"dev-1","userId":"user-1"}}""".toByteArray()
     private val requestProof = "mJoloQsGw4y-mlo2Lo3pMsesJrVna3FPQN4DuV5HaTs"
     private val replyProof = "QsV0h3Srdjg805wx19o-D3Ee1KhzmKAz1RqP4Zu0Q-Y"
     private val pairing = QrPairing(serverUrl = "https://ID.example.com:443/", pairingToken = token, userId = "user-1")
@@ -73,7 +75,9 @@ class PairingProofTest {
 
     @Test
     fun verifiedReplyIsAccepted() {
-        assertEquals("dev-1", accept(reply(response, replyProof)).deviceId)
+        assertEquals("dev-1", accept(reply(named, PairingProof.replyProof(PairingProof.key(token), origin, request, named))).deviceId)
+        // The golden reply is proven too, but names no account.
+        assertEquals(OTHER_ACCOUNT, assertThrows(IllegalStateException::class.java) { accept(reply(response, replyProof)) }.message)
     }
 
     @Test
@@ -118,6 +122,6 @@ class PairingProofTest {
         assertEquals(emptyMap<String, String>(), PairingClient().proofHeaders(pin, request))
         assertEquals("user-1|123456", AttestationChallenge.credential(pin))
         // No reply header is expected on the PIN path.
-        assertEquals("dev-1", PairingClient().accept(pin, request, reply(response), "Pixel").deviceId)
+        assertEquals("dev-1", PairingClient().accept(pin, request, reply(named), "Pixel").deviceId)
     }
 }

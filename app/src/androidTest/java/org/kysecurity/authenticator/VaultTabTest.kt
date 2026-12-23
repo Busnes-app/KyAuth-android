@@ -70,24 +70,17 @@ class VaultTabTest {
     private fun dialog(activity: MainActivity) = (MainActivity::class.java.getDeclaredField("openDialogs")
         .apply { isAccessible = true }.get(activity) as Set<AlertDialog>).single { it.isShowing }
 
-    private fun awaitWindowFocus(scenario: ActivityScenario<MainActivity>) {
-        val deadline = android.os.SystemClock.elapsedRealtime() + 10_000
-        while (true) {
-            var focused = false
-            scenario.onActivity { focused = it.window.decorView.hasWindowFocus() }
-            if (focused) return
-            check(android.os.SystemClock.elapsedRealtime() < deadline) {
-                val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
-                val owners = android.os.ParcelFileDescriptor.AutoCloseInputStream(
-                    InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("dumpsys -t 2 window"),
-                ).use { stream ->
-                    stream.bufferedReader().readLines().filter {
-                        it.contains("mCurrentFocus") || it.contains("mFocusedApp") || it.contains("mFocusedWindow")
-                    }.joinToString("; ")
-                }
-                "Activity window never gained focus (keyguardLocked=${keyguard.isKeyguardLocked}, secure=${keyguard.isDeviceSecure}; $owners)"
-            }
-            android.os.SystemClock.sleep(50)
+    /**
+     * Reads the clipboard without window focus. Android normally needs focus for that, and an
+     * emulator can lose the focus event even while the window manager names this window as focused.
+     */
+    private fun clipboardText(clipboard: ClipboardManager): String? {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.adoptShellPermissionIdentity("android.permission.READ_CLIPBOARD_IN_BACKGROUND")
+        return try {
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        } finally {
+            automation.dropShellPermissionIdentity()
         }
     }
 
@@ -101,8 +94,6 @@ class VaultTabTest {
         try {
             TotpVault.save(file, key, listOf(legacy, strong))
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                // Android refuses clipboard reads until the window, not just the activity, is focused.
-                awaitWindowFocus(scenario)
                 scenario.onActivity { activity ->
                     val shown = texts(activity.window.decorView)
                     assertTrue(shown.contains(legacy.title))
@@ -114,8 +105,9 @@ class VaultTabTest {
                     assertFalse(code.isClickable)
                     val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", "unchanged"))
+                    assertEquals("unchanged", clipboardText(clipboard)) // The read itself works.
                     code.performClick() // Even a programmatic click must not copy a weak code.
-                    assertEquals("unchanged", clipboard.primaryClip?.getItemAt(0)?.text.toString())
+                    assertEquals("unchanged", clipboardText(clipboard))
 
                     MainActivity::class.java.getDeclaredMethod("showEditTotpDialog", TotpEntry::class.java)
                         .apply { isAccessible = true }.invoke(activity, legacy)
@@ -180,7 +172,7 @@ class VaultTabTest {
     private fun challenge(expiresInMs: Long, purpose: String = "login") = MfaChallenge(
         challengeId = "c1", matchDigits = "42", decoyDigits = listOf("17"),
         serverUrl = "https://example.test", username = "fixture-user", purpose = purpose,
-        expiresAtEpochMs = System.currentTimeMillis() + expiresInMs, pairingId = PairedAccount.LEGACY_ID,
+        expiresAtEpochMs = System.currentTimeMillis() + expiresInMs, pairingId = PairedAccount.LEGACY_ID, deviceId = "fixture-device",
     )
 
     @Test fun stepUpRequestShowsSensitiveActionTitle() {

@@ -41,6 +41,7 @@ object DemoMode {
             purpose = "login",
             expiresAtEpochMs = nowMs + PUSH_LIFETIME_MS,
             pairingId = account.id,
+            deviceId = account.deviceId,
         )
     }
 }

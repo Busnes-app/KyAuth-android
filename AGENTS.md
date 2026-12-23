@@ -18,7 +18,7 @@ KyAuth pairs an Android device with KyIdentity. It stores TOTP entries in an enc
 ## Project layout
 
 - `app/src/main/java/org/kysecurity/authenticator/MainActivity.kt`: app UI and workflows.
-- `pairing/`: QR parsing, endpoint validation, pairing network client, `PairingProof`, device key, `AttestationChallenge`, the pairing store (plain app-private prefs), `PushCredential`, `PushKeys` (FCM RFC 8291 keys), `PushStore`, `PushRefreshClient`, and `UnifiedPushRegistrar`.
+- `pairing/`: QR parsing, endpoint validation, pairing network client, `PairingAttempt` (safe re-pairing), `PendingPairing` and `PairingCheck` (lost answers), `PairingProof`, device key, `AttestationChallenge`, the pairing store (plain app-private prefs), `PushCredential`, `PushKeys` (FCM RFC 8291 keys), `PushStore`, `PushRefreshClient`, and `UnifiedPushRegistrar`.
 - Per-channel seams with one implementation in `src/gms` (`play`) and one in `src/fdroid` (`github`, `fdroid`): `ChannelPush` (FCM credential; non-Play fails) only. The shared `ChannelQrScanner` is created in `onCreate`. A scan carries a `ScanPurpose` (pairing or TOTP); zxing keeps it in saved state so a result returning to a recreated activity still routes. `MainActivity.onQrScanned` only stashes a result until the activity is resumed: a TOTP entry goes to `pendingTotpEntry` for `loadTotpEntries`, never into the unloaded list, which a save would write over the vault.
 - `mfa/`: push challenge model, `IncomingPush` (the one receive path and its notifications), `WebPush` (RFC 8291 decryption of sealed FCM pushes, pinned to RFC 8291 appendix A and to KyIdentity's sealed relay output in `WebPushTest`), the UnifiedPush service, signed payload, and response client. The FCM service is in `src/gms`.
 - `security/`: lock state, PIN policy, `VaultKek` authentication-bound key wrapping, `PushKeyWrap` (FCM push keys at rest), `VaultUnlockPrompt`, atomic file writes, `RemovedPasskey` (deletes the removed passkey's keys and prefs), and local wipe (clears live prefs files `pairing_store` and `app_lock` in place—never `deleteSharedPreferences`, which evicts Android's prefs cache and splits live holders from fresh readers in the same process—deletes retired legacy prefs files including the removed passkey's, and deletes the androidx master key and app Keystore aliases; `clearPush`, also run by Unpair, unregisters UnifiedPush through the connector, which deletes the instance's registration and WebPush keys and its distributor, clears the live `push` and `mfa_push_challenge` prefs in place so open windows and holders keep sharing the same cached instance, and cancels notifications. Never delete the `unifiedpush-connector` database by file: the connector keeps it open as a process-wide singleton, so later registrations would write to the unlinked file and lose their keys at the next start).
@@ -102,10 +102,10 @@ faking unlock; its initial-content and cross-window lock assertions stay intact.
 UI tests using `ShowOverKeyguard` wake and dismiss the unsecured keyguard before
 each test, with a bounded wait for dismissal; secure devices keep their credential
 and skip dismissal. Clipboard
-assertions require real window focus and read the actual clipboard. Countdown
-assertions use activity state without requiring clipboard access. A local
-SystemUI failure does not establish the cause of a hosted focus failure; timeout
-diagnostics record the current focus owner.
+assertions read the actual clipboard without window focus: the test briefly takes
+the shell's `READ_CLIPBOARD_IN_BACKGROUND` permission, because an emulator can lose
+the focus event, and first checks that the read itself works. Countdown
+assertions use activity state without requiring clipboard access.
 
 ## Outstanding security work
 

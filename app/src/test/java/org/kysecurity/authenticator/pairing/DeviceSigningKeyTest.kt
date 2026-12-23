@@ -29,7 +29,7 @@ class DeviceSigningKeyTest {
 
     @Test
     fun generatesValidP256PublicKey() {
-        val pubB64 = DeviceSigningKey.publicKeyBase64("p")
+        val pubB64 = DeviceSigningKey.existingPublicKeyBase64("p")
         assertNotNull(pubB64)
         val decoded = Base64.getDecoder().decode(pubB64)
         assertTrue(decoded.isNotEmpty())
@@ -53,7 +53,7 @@ class DeviceSigningKeyTest {
         }.generateKeyPair()
 
         // Verify with the test public key
-        val pubBytes = Base64.getDecoder().decode(DeviceSigningKey.publicKeyBase64("p"))
+        val pubBytes = Base64.getDecoder().decode(DeviceSigningKey.existingPublicKeyBase64("p"))
         val keyFactory = KeyFactory.getInstance("EC")
         val pubKey = keyFactory.generatePublic(X509EncodedKeySpec(pubBytes))
 

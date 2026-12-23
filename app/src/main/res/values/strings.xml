@@ -37,7 +37,19 @@
     <string name="totp_short_key">Short key: this service issued fewer than 128 bits. Codes still work.</string>
     <string name="totp_expiry">Tap to copy  ·  expires in %1$d s</string>
     <string name="cancel">Cancel</string>
-    <string name="pairing_failed_key_replaced" tools:ignore="StringFormatCount">Pairing failed: %3$s. This phone had already replaced its device key, so it is no longer paired with %2$s. Pair it again.</string>
+    <string name="pairing_failed_old_kept" tools:ignore="StringFormatCount">Pairing failed: %3$s. Your existing pairing was kept.</string>
+    <string name="pairing_unclear" tools:ignore="StringFormatCount">%2$s gave no clear answer: %3$s. This phone may be paired already, so nothing was deleted. See \"Not confirmed yet\" to finish.</string>
+    <string name="pairing_unconfirmed" tools:ignore="StringFormatCount">%2$s gave no clear answer, so this phone may be paired already. To finish, sign in again, or make a new code if you are still signed in. If this phone is paired, the sign-in sends it a request.</string>
+    <string name="pairing_unconfirmed_known" tools:ignore="StringFormatCount">%2$s sent this phone a request, so it is probably paired. Check again to finish.</string>
+    <string name="re_pair_unconfirmed" tools:ignore="StringFormatCount">Pairing again got no clear answer. %2$s uses either the old or the new pairing, so both are kept. Check again to find out which.</string>
+    <string name="remove_pending" tools:ignore="StringFormatCount">Remove it from this phone? If %2$s already uses it, this phone can no longer approve sign-ins for it. You then need another factor, a recovery code or an administrator.</string>
+    <string name="remove_pending_kept" tools:ignore="StringFormatCount">Remove the new pairing and keep the old one? If %2$s already uses the new one, this phone can no longer approve sign-ins. You then need another factor, a recovery code or an administrator.</string>
+    <string name="check_not_paired" tools:ignore="StringFormatCount">%2$s does not have this phone, so the unconfirmed pairing was removed. Get a new code to pair.</string>
+    <string name="check_not_paired_kept" tools:ignore="StringFormatCount">%2$s says this phone is not paired any more. Nothing was deleted. Pair again, or unpair this phone in Settings.</string>
+    <string name="check_clock_wrong">This phone\'s clock is wrong by more than 5 minutes. Set the time, then check again.</string>
+    <string name="check_key_gone" tools:ignore="StringFormatCount">This phone can no longer use one of the keys, so %2$s could not be asked about it. Pair again with a new code.</string>
+    <string name="check_unclear" tools:ignore="StringFormatCount">%2$s gave no clear answer. Nothing was changed. Check again later.</string>
+    <string name="unpair_unchecked" tools:ignore="StringFormatCount">%2$s did not say which pairing it uses, so it can\'t be told to remove this phone. Unpair here anyway? If this phone is your only factor, you then need a recovery code or an administrator to sign in.</string>
     <string name="attested_strongbox">Attested: StrongBox</string>
     <string name="attested_tee">Attested: TEE</string>
     <string name="attested_none">Not attested. Pair again to attest this phone.</string>
