@@ -18,6 +18,9 @@ sealed class SignOnRequest {
     data class Refuse(val code: Int, val message: String) : SignOnRequest()
 }
 
+/** False when [stored] was paired again since for another account or server: the caller asked for the first one. */
+internal fun SignOnRequest.Proceed.stillFor(stored: PairedAccount) = stored.userId == paired.userId && stored.sameServer(paired)
+
 /** Everything that decides whether a token request may reach the prompt, with no Android state. */
 internal fun decideSignOn(caller: TrustedCaller?, authTokenType: String?, rawOrigin: String?, rawCnf: String?, paired: PairedAccount?): SignOnRequest {
     if (caller == null) return SignOnRequest.Refuse(AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION, "This app is not allowed to use ${BuildConfig.IDENTITY_NAME} sign-in")

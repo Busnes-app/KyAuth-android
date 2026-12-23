@@ -2,6 +2,7 @@ package org.kysecurity.authenticator.pairing
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PairingClientTest {
@@ -68,7 +69,7 @@ class PairingClientTest {
     @Test
     fun parseRegistration_readsCanSignOn() {
         val client = PairingClient()
-        val pairing = QrPairing(serverUrl = "https://id.example.com/", pairingToken = "t", username = "alice")
+        val pairing = QrPairing(serverUrl = "https://id.example.com/", pairingToken = "t", userId = "u1", username = "alice")
         val on = client.parseRegistration(
             """{"success":true,"deviceId":"dev-1","device":{"userId":"u1","canSignOn":true}}""", pairing, "Pixel",
         )
@@ -98,7 +99,7 @@ class PairingClientTest {
     @Test
     fun parseRegistration_readsAttestedLevelAndBootState() {
         val client = PairingClient()
-        val pairing = QrPairing(serverUrl = "https://id.example.com/", pairingToken = "t")
+        val pairing = QrPairing(serverUrl = "https://id.example.com/", pairingToken = "t", userId = "u")
         val attested = client.parseRegistration(
             """{"success":true,"deviceId":"d","device":{"userId":"u","canSignOn":true,"attestedLevel":"strongbox","bootState":"locked-verified"}}""", pairing, "Pixel",
         )
@@ -112,7 +113,7 @@ class PairingClientTest {
     @Test
     fun parseRegistration_classifiesAttestationReason() {
         val client = PairingClient()
-        val pairing = QrPairing(serverUrl = "https://id.example.com/", pairingToken = "t")
+        val pairing = QrPairing(serverUrl = "https://id.example.com/", pairingToken = "t", userId = "u")
         fun reason(device: String, chain: List<String> = emptyList(), leaf: Int? = null) = client.parseRegistration(
             """{"success":true,"deviceId":"d","device":{"userId":"u"$device}}""", pairing, "Pixel", chain, { leaf },
         ).attestationReason
@@ -123,5 +124,22 @@ class PairingClientTest {
         assertEquals("keystore-software", reason(""","attestedLevel":"none"""", listOf("leaf"), 0))
         assertEquals("not-accepted", reason(""","attestedLevel":"none"""", listOf("leaf"), 1))
         assertEquals("", reason(""","attestedLevel":"tee""""))
+    }
+
+    @Test
+    fun parseRegistration_acceptsOnlyTheAccountShown() {
+        val shown = QrPairing(serverUrl = "https://id.example.com/", pairingToken = "t", userId = "u1", username = "alice")
+        fun parse(device: String, pairing: QrPairing = shown) =
+            PairingClient().parseRegistration("""{"success":true,"deviceId":"d"$device}""", pairing, "Pixel")
+        assertEquals("u1", parse(""","device":{"userId":"u1"}""").userId)
+        for (other in listOf(
+            "", ""","device":null""", ""","device":{}""", ""","device":{"userId":null}""", ""","device":{"userId":""}""",
+            ""","device":{"userId":"u2"}""", ""","device":{"userId":"U1"}""", ""","userId":"u1","device":{"username":"alice"}""",
+        )) {
+            assertEquals(other, OTHER_ACCOUNT, assertThrows(IllegalStateException::class.java) { parse(other) }.message)
+        }
+        // A code without an ID can't be shown, so whatever the server names was never agreed to.
+        val unnamed = shown.copy(userId = null)
+        assertEquals(NEEDS_USER_ID, assertThrows(IllegalArgumentException::class.java) { parse(""","device":{"userId":"u1"}""", unnamed) }.message)
     }
 }

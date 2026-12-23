@@ -55,7 +55,7 @@ class DeviceSigningKeyAttestationTest {
         val leaf = leaf(generated)
         assertNotNull("leaf carries the attestation extension", leaf.getExtensionValue(keyAttestationOid))
         assertEquals(generated.publicKeyBase64, Base64.getEncoder().encodeToString(leaf.publicKey.encoded))
-        assertEquals(generated.publicKeyBase64, DeviceSigningKey.publicKeyBase64(id))
+        assertEquals(generated.publicKeyBase64, DeviceSigningKey.existingPublicKeyBase64(id))
         val level = AttestationReason.leafSecurityLevel(generated.attestationChain[0])
         assertTrue("leaf security level parses: $level", level in 0..2)
     }
@@ -65,7 +65,7 @@ class DeviceSigningKeyAttestationTest {
         val a = DeviceSigningKey.regenerate(id, ByteArray(32) { 1 })
         val b = DeviceSigningKey.regenerate(id, ByteArray(32) { 2 })
         assertNotEquals(a.publicKeyBase64, b.publicKeyBase64)
-        assertEquals(b.publicKeyBase64, DeviceSigningKey.publicKeyBase64(id))
+        assertEquals(b.publicKeyBase64, DeviceSigningKey.existingPublicKeyBase64(id))
     }
 
     @Test

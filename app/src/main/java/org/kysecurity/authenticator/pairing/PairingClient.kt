@@ -7,6 +7,7 @@ import org.kysecurity.authenticator.mfa.MfaMessage
 
 private val LEVELS = setOf("none", "tee", "strongbox")
 internal const val REPLY_UNVERIFIED = "The server's pairing reply could not be verified."
+internal const val OTHER_ACCOUNT = "The server did not confirm the account you were shown, so this phone was not paired with it. Get a new code and try again."
 internal const val NEEDS_USER_ID = "Pairing with a token needs the user ID. Scan the QR code, or enter the user ID."
 
 class PairingClient {
@@ -69,17 +70,19 @@ class PairingClient {
         val deviceId = response.optString("deviceId")
         require(deviceId.isNotBlank()) { "${BuildConfig.IDENTITY_NAME} did not return a device ID" }
         val respDevice = response.optJSONObject("device")
-        val userId = respDevice?.optString("userId")?.takeIf { it.isNotBlank() } ?: pairing.userId
-        val level = respDevice?.optString("attestedLevel")?.takeIf { it in LEVELS } ?: "none"
-        val reported = respDevice?.let { it.has("attestedLevel") && !it.isNull("attestedLevel") } == true
-        val boot = respDevice?.optString("bootState")?.takeIf { it.isNotBlank() } ?: "unknown"
+        // The person agreed to this user ID, so the server must name exactly that one.
+        val userId = requireNotNull(pairing.userId?.takeIf { it.isNotBlank() }) { NEEDS_USER_ID }
+        check(respDevice != null && respDevice.opt("userId") == userId) { OTHER_ACCOUNT }
+        val level = respDevice.optString("attestedLevel").takeIf { it in LEVELS } ?: "none"
+        val reported = respDevice.has("attestedLevel") && !respDevice.isNull("attestedLevel")
+        val boot = respDevice.optString("bootState").takeIf { it.isNotBlank() } ?: "unknown"
         return PairedAccount(
             serverUrl = pairing.serverUrl.trimEnd('/'),
             deviceId = deviceId,
             deviceName = deviceName.trim(),
             username = pairing.username,
             userId = userId,
-            canSignOn = respDevice?.optBoolean("canSignOn", false) ?: false,
+            canSignOn = respDevice.optBoolean("canSignOn", false),
             attestedLevel = level,
             bootState = boot,
             attestationReason = AttestationReason.classify(level, reported, attestationChain, leafLevel),

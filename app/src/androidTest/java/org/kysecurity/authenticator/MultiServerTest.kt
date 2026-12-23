@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -20,10 +21,14 @@ import org.junit.runner.RunWith
 import org.kysecurity.authenticator.mfa.MfaChallenge
 import org.kysecurity.authenticator.mfa.MfaPushChallengeStore
 import org.kysecurity.authenticator.pairing.DeviceRevokeClient
+import org.kysecurity.authenticator.pairing.DeviceKeyGone
+import org.kysecurity.authenticator.pairing.DeviceSigningKey
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.pairing.PushCredential
 import org.kysecurity.authenticator.pairing.PushStore
+import org.kysecurity.authenticator.pairing.makeTestDeviceKey
+import org.kysecurity.authenticator.pairing.withFailingKeyStore
 import org.kysecurity.authenticator.security.AppLockManager
 
 /** Two paired servers in one KyAuth. Fake unlocked state; does not simulate biometric authentication. */
@@ -98,6 +103,122 @@ class MultiServerTest {
                 assertEquals(2, PairingStore(context).accounts().size)
             }
         }
+    }
+
+    @Test fun aLateUnpairAnswerKeepsAPairingReplacedMeanwhile() {
+        PairingStore(context).save(b.copy(repairedKeyId = "k2")) // re-paired: the same id and device id, another key
+        shown { activity, _ ->
+            call(
+                activity, "finishUnpair",
+                DeviceRevokeClient.Outcome::class.java to DeviceRevokeClient.Outcome.REVOKED,
+                PairedAccount::class.java to b, String::class.java to null,
+            )
+        }
+        assertEquals(listOf(a.keyId, "k2"), PairingStore(context).accounts().map { it.keyId })
+    }
+
+    @Test fun anInterruptedRePairIsToldNextToItsPairing() {
+        PairingStore(context).rePairSent(b.id)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                fun notices() = texts(activity.window.decorView).filter { "may have stopped working" in it }
+                assertTrue(notices().toString(), notices().single().contains("b.example:8443: "))
+                MainActivity::class.java.getDeclaredField("activeTab").apply { isAccessible = true }.set(activity, MainActivity.Tab.SETTINGS)
+                call(activity, "renderContent")
+                assertEquals(1, notices().size)
+                PairingStore(context).save(b.copy(repairedKeyId = "k2")) // a later re-pair succeeded
+                call(activity, "renderContent")
+                assertEquals(emptyList<String>(), notices())
+            }
+        }
+        assertEquals(2, PairingStore(context).accounts().size)
+    }
+
+    @Test fun aFailedRePairIsToldUntilTheUserClosesItsMessage() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val closings = listOf<Pair<Boolean, (AlertDialog) -> Unit>>(
+            true to { it.getButton(AlertDialog.BUTTON_POSITIVE).performClick() },
+            true to { it.cancel() }, // Back
+            false to { AppLockManager.lock() }, // last: it ends the unlocked state
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            for ((byUser, close) in closings) {
+                PairingStore(context).rePairSent(b.id)
+                scenario.onActivity { activity ->
+                    call(activity, "showRePairFailure", String::class.java to b.id, String::class.java to "timeout.")
+                    val open = MainActivity::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }.get(activity) as Collection<*>
+                    val dialog = open.single() as AlertDialog
+                    val said = texts(dialog.window!!.decorView)
+                    assertTrue(said.toString(), said.any { "Pairing failed: timeout. Your existing pairing was kept." in it })
+                    assertTrue(PairingStore(context).rePairUnconfirmed(b.id)) // on screen is not yet read
+                    close(dialog)
+                }
+                instrumentation.waitForIdleSync()
+                assertEquals(!byUser, PairingStore(context).rePairUnconfirmed(b.id))
+            }
+        }
+    }
+
+    @Test fun unpairingDeletesAKeyAnEarlierDeletionMissed() {
+        shown { activity, _ ->
+            // Left after the start's own cleanup, as by a re-pair whose old key could not be deleted.
+            val missed = PairingStore(context).stageKey(b.id)
+            try {
+                makeTestDeviceKey(missed)
+                assertNotNull(DeviceSigningKey.existingPublicKeyBase64(missed))
+                call(
+                    activity, "finishUnpair",
+                    DeviceRevokeClient.Outcome::class.java to DeviceRevokeClient.Outcome.FAILED,
+                    PairedAccount::class.java to b, String::class.java to null,
+                )
+                assertNull(DeviceSigningKey.existingPublicKeyBase64(missed))
+            } finally {
+                DeviceSigningKey.deleteKey(missed)
+            }
+        }
+    }
+
+    @Test fun aKeystoreThatFailsKeepsThePairingAndTheRequest() {
+        val keyed = b.copy(repairedKeyId = "multi-server-test")
+        PairingStore(context).save(keyed)
+        makeTestDeviceKey(keyed.keyId)
+        try {
+            val request = challenge(keyed, "cb", 60_000)
+            MfaPushChallengeStore(context).save(request)
+            val key = DeviceSigningKey.existingPublicKeyBase64(keyed.keyId)
+            shown { activity, _ ->
+                withFailingKeyStore {
+                    call(activity, "unpairIdentity", PairedAccount::class.java to keyed)
+                    // Also when it fails only once the server has answered.
+                    call(
+                        activity, "finishUnpair",
+                        DeviceRevokeClient.Outcome::class.java to DeviceRevokeClient.Outcome.REVOKED,
+                        PairedAccount::class.java to keyed, String::class.java to null,
+                    )
+                    call(
+                        activity, "respondToChallenge",
+                        MfaChallenge::class.java to request, PairedAccount::class.java to keyed,
+                        Boolean::class.javaPrimitiveType!! to true, String::class.java to "42",
+                    )
+                }
+                val said = listOf(IllegalStateException("keystore is down"), DeviceKeyGone()).map {
+                    call(activity, "keyProblem", Throwable::class.java to it) as String
+                }
+                assertTrue(said.toString(), "Try again" in said[0] && "pair" !in said[0] && "pair it again" in said[1])
+            }
+            assertEquals(listOf(a, keyed), PairingStore(context).accounts())
+            assertEquals(key, DeviceSigningKey.existingPublicKeyBase64(keyed.keyId))
+            assertEquals("cb", MfaPushChallengeStore(context).load(keyed.id)?.challengeId)
+        } finally {
+            DeviceSigningKey.deleteKey(keyed.keyId)
+        }
+    }
+
+    @Test fun aPairingWhoseKeyIsGoneCanStillBeUnpaired() {
+        val keyless = b.copy(repairedKeyId = "multi-server-test-gone")
+        PairingStore(context).save(keyless)
+        shown { activity, _ -> call(activity, "unpairIdentity", PairedAccount::class.java to keyless) }
+        assertEquals(listOf(a), PairingStore(context).accounts())
     }
 
     @Test fun unpairingOneServerKeepsTheOther() {

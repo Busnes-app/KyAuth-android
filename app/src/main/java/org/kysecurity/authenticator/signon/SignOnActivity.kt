@@ -15,6 +15,7 @@ import java.util.UUID
 import org.kysecurity.authenticator.BuildConfig
 import org.kysecurity.authenticator.R
 import org.kysecurity.authenticator.ThemeManager
+import org.kysecurity.authenticator.pairing.DeviceKeyGone
 import org.kysecurity.authenticator.pairing.DeviceSigningKey
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
@@ -61,6 +62,10 @@ class SignOnActivity : AppCompatActivity() {
             fail(AccountManager.ERROR_CODE_BAD_REQUEST, "Pair ${BuildConfig.BRAND_NAME} with ${BuildConfig.IDENTITY_NAME} first.")
             return
         }
+        if (!request.stillFor(paired)) {
+            fail(AccountManager.ERROR_CODE_BAD_REQUEST, "${BuildConfig.BRAND_NAME} is now paired with another account. Start the sign-in again.")
+            return
+        }
         if (!paired.canSignOn) {
             fail(AccountManager.ERROR_CODE_BAD_REQUEST, "Sign-in was not enabled for this phone when it was paired. Turn it on at the ${BuildConfig.IDENTITY_NAME} devices page, then unpair ${BuildConfig.BRAND_NAME} and pair it again.")
             return
@@ -105,10 +110,7 @@ class SignOnActivity : AppCompatActivity() {
     }
 
     private fun approve(request: SignOnRequest.Proceed) {
-        val signature = runCatching { DeviceSigningKey.initSignature(request.paired.id) }.getOrElse {
-            fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "The device key is unavailable. Re-pair ${BuildConfig.BRAND_NAME}.")
-            return
-        }
+        val signature = signatureFor(request) ?: return
         VaultUnlockPrompt.showForSignature(
             activity = this,
             subtitle = getString(R.string.signon_biometric_subtitle, request.caller.label),
@@ -118,7 +120,28 @@ class SignOnActivity : AppCompatActivity() {
         )
     }
 
-    private fun signAndRedeem(request: SignOnRequest.Proceed, authed: Signature) {
+    /** The device key of the pairing on screen, ready to sign; null after failing the request. Never makes a key. */
+    private fun signatureFor(request: SignOnRequest.Proceed): Signature? {
+        // This screen may have been open while the phone was paired again: that replaced the device and its key.
+        val stored = runCatching { PairingStore(this).accounts().firstOrNull { it.id == request.paired.id } }.getOrElse {
+            fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "${BuildConfig.BRAND_NAME} could not read its pairing; try again")
+            return null
+        }
+        if (stored?.keyId != request.paired.keyId || stored.deviceId != request.paired.deviceId) {
+            fail(AccountManager.ERROR_CODE_BAD_REQUEST, "This phone was paired again. Start the sign-in again.")
+            return null
+        }
+        return runCatching { DeviceSigningKey.initSignature(stored.keyId) }.getOrElse {
+            fail(
+                AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
+                if (it is DeviceKeyGone) "The device key is gone. Unpair ${BuildConfig.BRAND_NAME}, then pair it again."
+                else "${BuildConfig.BRAND_NAME} could not use its device key just now; try again",
+            )
+            null
+        }
+    }
+
+    private fun assertion(request: SignOnRequest.Proceed, authed: Signature): String {
         val paired = request.paired
         val input = DeviceAssertion.signingInput(
             deviceId = paired.deviceId,
@@ -130,10 +153,13 @@ class SignOnActivity : AppCompatActivity() {
             nowEpochSeconds = System.currentTimeMillis() / 1000,
             jti = UUID.randomUUID().toString(),
         )
-        val assertion = runCatching {
-            authed.update(input.toByteArray())
-            DeviceAssertion.compact(input, DeviceAssertion.derToRaw(authed.sign()))
-        }.getOrElse {
+        authed.update(input.toByteArray())
+        return DeviceAssertion.compact(input, DeviceAssertion.derToRaw(authed.sign()))
+    }
+
+    private fun signAndRedeem(request: SignOnRequest.Proceed, authed: Signature) {
+        val paired = request.paired
+        val assertion = runCatching { assertion(request, authed) }.getOrElse {
             fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "Could not sign the sign-in request")
             return
         }
