@@ -184,7 +184,9 @@ class MultiServerTest {
     }
 
     @Test fun eachEndOfACheckShowsItsOwnText() {
-        val attempts = listOf(pending(b.serverUrl, b.id, "ub"))
+        pending(b.serverUrl, b.id, "ub")
+        val attempts = PairingStore(context).pending(b.id) // as stored: with the device ID of the pairing it replaces
+        assertEquals(1, attempts.size)
         shown { activity, _ ->
             fun assertShown(vararg expected: String) {
                 val dialog = lastDialog(activity)
