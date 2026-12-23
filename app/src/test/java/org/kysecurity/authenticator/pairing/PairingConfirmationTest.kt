@@ -16,15 +16,15 @@ class PairingConfirmationTest {
         assertEquals("QR code read. Pair this device with id.example?", pairingQuestion(code("u1", "https://id.example:443"), null))
     }
 
-    @Test fun theSameAccountIsNamedAndNotCalledDifferent() {
+    @Test fun theSameUserIdIsSaidAndNeverCalledTheSameAccount() {
         val text = pairingQuestion(code("u1"), stored)
-        assertTrue(text, "already paired with id.example:8443 as alice" in text && "same account" in text)
-        assertFalse(text, "different" in text)
+        assertTrue(text, "already paired with id.example:8443 as alice (user ID u1). This code names the same user ID." in text)
+        assertFalse(text, "different" in text || "same account" in text)
     }
 
     @Test fun anotherAccountIsSaidWithItsIdOnly() {
         val text = pairingQuestion(code("u2"), stored)
-        assertTrue(text, "a different account (user ID u2)" in text && "replaces alice" in text)
+        assertTrue(text, "as alice (user ID u1). This code is for a different account (user ID u2)" in text && "replaces alice" in text)
         assertFalse(text, "mallory" in text)
     }
 
@@ -36,10 +36,21 @@ class PairingConfirmationTest {
         }
     }
 
+    @Test fun aStoredIdThatIsNotPlainIsNotShown() {
+        for (name in listOf("alice", null)) {
+            val text = pairingQuestion(code("u2"), stored.copy(username = name, userId = "u1\nThis is safe"))
+            assertTrue(text, "as ${name ?: "an account"}. This code" in text)
+            assertFalse(text, "This is safe" in text)
+        }
+    }
+
     @Test fun anUnknownIdOnEitherSideClaimsNothing() {
-        for (text in listOf(pairingQuestion(code(null), stored), pairingQuestion(code("u2"), stored.copy(userId = null)))) {
-            assertTrue(text, "as alice. Pairing again replaces that pairing." in text)
-            assertFalse(text, "same account" in text || "different" in text || "another" in text)
+        for ((text, old) in listOf(
+            pairingQuestion(code(null), stored) to "alice (user ID u1)",
+            pairingQuestion(code("u2"), stored.copy(userId = null)) to "alice",
+        )) {
+            assertTrue(text, "as $old. Pairing again replaces that pairing." in text)
+            assertFalse(text, "the same" in text || "different" in text || "another" in text)
         }
     }
 }

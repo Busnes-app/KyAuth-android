@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -131,6 +132,31 @@ class MultiServerTest {
             }
         }
         assertEquals(2, PairingStore(context).accounts().size)
+    }
+
+    @Test fun aFailedRePairIsToldUntilTheUserClosesItsMessage() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val closings = listOf<Pair<Boolean, (AlertDialog) -> Unit>>(
+            true to { it.getButton(AlertDialog.BUTTON_POSITIVE).performClick() },
+            true to { it.cancel() }, // Back
+            false to { AppLockManager.lock() }, // last: it ends the unlocked state
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            for ((byUser, close) in closings) {
+                PairingStore(context).rePairSent(b.id)
+                scenario.onActivity { activity ->
+                    call(activity, "showRePairFailure", String::class.java to b.id, String::class.java to "timeout.")
+                    val open = MainActivity::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }.get(activity) as Collection<*>
+                    val dialog = open.single() as AlertDialog
+                    val said = texts(dialog.window!!.decorView)
+                    assertTrue(said.toString(), said.any { "Pairing failed: timeout. Your existing pairing was kept." in it })
+                    assertTrue(PairingStore(context).rePairUnconfirmed(b.id)) // on screen is not yet read
+                    close(dialog)
+                }
+                instrumentation.waitForIdleSync()
+                assertEquals(!byUser, PairingStore(context).rePairUnconfirmed(b.id))
+            }
+        }
     }
 
     @Test fun unpairingDeletesAKeyAnEarlierDeletionMissed() {

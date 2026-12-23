@@ -38,7 +38,7 @@
     <string name="totp_expiry">Tap to copy  ·  expires in %1$d s</string>
     <string name="cancel">Cancel</string>
     <string name="pairing_failed_old_kept" tools:ignore="StringFormatCount">Pairing failed: %3$s. Your existing pairing was kept. If its sign-in requests stop working, pair again with %2$s.</string>
-    <string name="re_pair_unconfirmed" tools:ignore="StringFormatCount">%1$s closed before pairing again finished. This pairing was kept, but it may have stopped working at %2$s. If sign-in requests no longer arrive, pair again.</string>
+    <string name="re_pair_unconfirmed" tools:ignore="StringFormatCount">Pairing again did not finish. This pairing was kept, but it may have stopped working at %2$s. If sign-in requests no longer arrive, pair again.</string>
     <string name="attested_strongbox">Attested: StrongBox</string>
     <string name="attested_tee">Attested: TEE</string>
     <string name="attested_none">Not attested. Pair again to attest this phone.</string>

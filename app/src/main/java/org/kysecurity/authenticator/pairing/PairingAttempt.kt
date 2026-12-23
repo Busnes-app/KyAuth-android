@@ -5,8 +5,8 @@ package org.kysecurity.authenticator.pairing
  * keys and entry) until the server has accepted the new one and [PairingStore.save] has replaced it in
  * one commit; only then is the old key deleted. A failure or process death before that leaves the old
  * pairing stored, and [cleanUp] removes what the attempt made. The server may have switched to the new
- * key by then: after a failure the caller says so and calls [PairingStore.rePairSettled]; after a
- * process death [PairingStore.rePairUnconfirmed] stays true.
+ * key by then: [PairingStore.rePairUnconfirmed] stays true until the user closes the caller's message
+ * about the failure ([PairingStore.rePairSettled]), so also after a process death.
  */
 class PairingAttempt(
     private val store: PairingStore,

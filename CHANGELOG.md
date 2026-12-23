@@ -5,7 +5,7 @@
 - Place "Add server" inside the account card in Settings and open each brand's own privacy policy from About (`krotri.com/privacy.html` in Krotri Auth, `busnes.app/privacy.html` in KyAuth).
 - Refresh Gradle and build dependencies and increase the Android version code to `12`. No account, key or stored-data migration is required.
 - Pairing again with a server you already use keeps the old pairing until the new one is saved. A failed attempt no longer unpairs this phone.
-  If the app closes before pairing again finishes, it now says that the kept pairing may have stopped working.
+  Until you close the message about a failed attempt, or if the app closes first, it now says that the kept pairing may have stopped working.
   Downgrading after pairing again may require another pairing.
 - The pairing question names the server with its port, and says which account a repeated pairing replaces.
 - A suite app's sign-in is refused if this phone was paired with another account after the app asked.

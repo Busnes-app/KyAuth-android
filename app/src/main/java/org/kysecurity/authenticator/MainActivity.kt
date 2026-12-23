@@ -524,7 +524,6 @@ class MainActivity : AppCompatActivity() {
                         renderContent()
                         Thread {
                             val rePair = runCatching { store.accounts().any { it.id == id } }.getOrDefault(false)
-                            val alreadyUnconfirmed = runCatching { store.rePairUnconfirmed(id) }.getOrDefault(false)
                             val result = runCatching {
                                 val credential = if (transport == PushCredential.UNIFIED_PUSH) checkNotNull(unifiedPush) else ChannelPush.fcmCredential()
                                     .getOrElse { throw IllegalStateException(branded(R.string.fcm_unavailable, it.message ?: it.javaClass.simpleName), it) }
@@ -555,11 +554,7 @@ class MainActivity : AppCompatActivity() {
                                 }.onFailure {
                                     val reason = it.message ?: "Pairing failed"
                                     if (!rePair) return@onFailure showPairingError(reason)
-                                    // Told below. An earlier attempt nobody saw end keeps its notice, and so does this one with no window left.
-                                    if (shown && !alreadyUnconfirmed) store.rePairSettled(id)
-                                    val kept = branded(R.string.pairing_failed_old_kept, reason.trimEnd('.'))
-                                    showPairingError(kept)
-                                    if (shown && showsVault()) toast(kept) // the user went back: enrolment does not show it
+                                    showRePairFailure(id, reason)
                                 }
                             } }
                         }.start()
@@ -567,6 +562,27 @@ class MainActivity : AppCompatActivity() {
                     onError = { showPairingError(it) },
                 )
             }
+            .showKyDialog()
+    }
+
+    /**
+     * Says that re-pairing [id] failed and its pairing was kept. Only the user closing this message
+     * settles it: with no window left, or when a lock or a closing window takes the message away,
+     * [rePairNotice] stays.
+     */
+    private fun showRePairFailure(id: String, reason: String) {
+        val kept = branded(R.string.pairing_failed_old_kept, reason.trimEnd('.'))
+        showPairingError(kept)
+        if (isFinishing || isDestroyed) return
+        val closed = {
+            if (!pairingInProgress.get()) store.rePairSettled(id) // else a newer attempt, whose end is still open
+            renderContent()
+        }
+        AlertDialog.Builder(this)
+            .setTitle(branded(R.string.pairing_title))
+            .setMessage(kept)
+            .setPositiveButton("OK") { _, _ -> closed() }
+            .setOnCancelListener { closed() } // Back or a tap outside; never dismiss()
             .showKyDialog()
     }
 
@@ -1492,7 +1508,7 @@ class MainActivity : AppCompatActivity() {
         renderContent()
     }
 
-    /** KyAuth died while re-pairing [account], so its server may already expect the key that attempt made. */
+    /** Nobody was seen to read how re-pairing [account] ended, and its server may already expect the key that attempt made. */
     private fun rePairNotice(account: PairedAccount): String? =
         if (pairingInProgress.get() || !store.rePairUnconfirmed(account.id)) null else branded(R.string.re_pair_unconfirmed)
 
