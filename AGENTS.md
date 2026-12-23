@@ -95,6 +95,9 @@ own variant's XML (freshness checked), counters, cleared-run logcat and gate ver
 all four TLS methods and the successful RSA-2048 direct-trust control are required.
 An aborted/incomplete bundle never establishes a pass. Gate negative controls:
 `python3 scripts/test-native-tls-gate.py`.
+After the tests CI takes the screenshots with `scripts/capture-screenshots-ci.sh`. It repeats
+only that step, once, and only if the emulator was lost (a "Screenshots repeated" warning says
+so); any other failure, and every failing test, fails the job at once.
 
 `SharedLockTest` waits for the first window to stop and the second to resume before
 faking unlock; its initial-content and cross-window lock assertions stay intact.
