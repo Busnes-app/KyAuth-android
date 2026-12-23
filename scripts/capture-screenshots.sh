@@ -4,6 +4,8 @@
 # Note: Demo mode ticks TOTP countdowns every 1 s on the Vault tab, which prevents `uiautomator dump`
 # from reaching idle while Vault is open. Use `uiautomator dump` on static screens (Enrollment,
 # Manual dialog, Settings, Theme picker, About, Lock) and a computed tap to jump from Vault to Settings.
+# Exit code 3: the emulator answered, but the screen was wrong. A lost connection ends with adb's own error instead.
+# After a failure the last picture, the device log and the window state are in <output-dir>-failed/<time>/.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 serial=${1:-${ANDROID_SERIAL:-}}
@@ -30,7 +32,23 @@ mkdir -p "$out"
 
 adb_s() { adb -s "$serial" "$@"; }
 
+raw=$(mktemp)
+
+store_failure() {
+    local dir
+    dir="$out-failed/$(date -u +%H%M%S)"
+    mkdir -p "$dir"
+    # A frozen emulator answers nothing, so the first call that fails ends this.
+    timeout 20 adb -s "$serial" logcat -d >"$dir/logcat.txt" 2>&1 || return
+    timeout 10 adb -s "$serial" exec-out screencap -p >"$dir/last-screen.png" || return
+    timeout 10 adb -s "$serial" shell "dumpsys window; dumpsys SurfaceFlinger" >"$dir/windows.txt" 2>&1 || return
+    echo "Last picture, device log and window state: $dir" >&2
+}
+
 cleanup() {
+    local status=$?
+    rm -f "$raw"
+    [ "$status" -eq 0 ] || store_failure || true
     adb_s shell wm size reset >/dev/null 2>&1 || true
     adb_s shell wm density reset >/dev/null 2>&1 || true
     adb_s shell cmd uimode night no >/dev/null 2>&1 || true
@@ -38,12 +56,15 @@ cleanup() {
     adb_s shell pm clear "$pkg" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+# The time limit of CI: without an exit code, cleanup would take this for a success.
+trap 'exit 143' TERM
 
 LAST_XML=""
 
 dump_xml() {
     adb_s shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
-    LAST_XML=$(adb_s exec-out cat /sdcard/window_dump.xml 2>/dev/null || true)
+    # exec-out fails only if adb itself does; without a connection, waiting for a text is pointless.
+    LAST_XML=$(adb_s exec-out cat /sdcard/window_dump.xml) || exit
 }
 
 wait_for_text() {
@@ -57,7 +78,7 @@ wait_for_text() {
         sleep 0.4
     done
     echo "Timed out waiting for text: $needle" >&2
-    return 1
+    return 3
 }
 
 assert_absent_text() {
@@ -67,7 +88,7 @@ assert_absent_text() {
     fi
     if grep -Fq "$needle" <<<"$LAST_XML"; then
         echo "Unexpected text present on screen: $needle" >&2
-        return 1
+        return 3
     fi
 }
 
@@ -129,14 +150,45 @@ tap_text() {
         sleep 0.4
     done
     echo "Could not find UI node matching: $needle" >&2
-    return 1
+    return 3
+}
+
+# uiautomator finds the texts of a window before it is on the screen, and until then the picture is black.
+# No theme has a pure black background, so at most a few pixels of a drawn screen are pure black.
+wait_until_drawn() {
+    local end=$((SECONDS + ${DRAW_LIMIT:-30}))
+    while :; do
+        adb_s exec-out screencap >"$raw"
+        # Raw format: a header that starts with width and height, then 4 bytes per pixel.
+        if python3 -I -c '
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+if len(data) < 16:
+    sys.exit(1)
+width, height = struct.unpack("<II", data[:8])
+count = width * height
+if not count or len(data) < 12 + count * 4:
+    sys.exit(1)
+pixels = memoryview(data)[-count * 4:]
+sample = range(0, count, max(1, count // 20011))
+black = sum(pixels[i * 4:i * 4 + 3] == b"\0\0\0" for i in sample)
+sys.exit(black * 2 > len(sample))
+' "$raw"; then
+            return 0
+        fi
+        [ "$SECONDS" -lt "$end" ] || break
+        sleep 0.5
+    done
+    echo "The screen stayed black: $1" >&2
+    return 3
 }
 
 screencap_to() {
     local dir=$1
     local name=$2
+    wait_until_drawn "$dir/$name.png"
     adb_s exec-out screencap -p > "$dir/$name.png"
-    [ -s "$dir/$name.png" ] || { echo "Empty screenshot: $dir/$name.png" >&2; exit 1; }
+    [ -s "$dir/$name.png" ] || { echo "Empty screenshot: $dir/$name.png" >&2; exit 3; }
 }
 
 current_geometry() {
@@ -196,7 +248,7 @@ open_settings_from_vault() {
         fi
     done
     echo "Could not open Settings tab from Vault (geometry ${w}x${h}@${dpi})" >&2
-    return 1
+    return 3
 }
 
 capture_profile() {
@@ -282,6 +334,8 @@ capture_profile() {
     screencap_to "$dir" "08-lock"
 }
 
+# Room for the whole capture in the device log.
+adb_s logcat -G 8M || true
 adb_s shell settings put global window_animation_scale 0
 adb_s shell settings put global transition_animation_scale 0
 adb_s shell settings put global animator_duration_scale 0

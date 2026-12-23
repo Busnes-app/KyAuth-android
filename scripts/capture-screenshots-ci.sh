@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # CI only: runs capture-screenshots.sh, and once more only if the connection to the emulator was lost.
-# Every other failure fails at once. The device tests are a step of their own and are never repeated.
+# Every other failure fails at once: a wrong screen, a screen that stays black and a crash of the app are never repeated.
+# The device tests are a step of their own and are never repeated either.
 # Usage: scripts/capture-screenshots-ci.sh <emulator-serial> <variant>
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -18,10 +19,13 @@ wait_until_it_answers() {
 }
 
 before=$(connection)
+# From here on, the crash log holds only crashes during the screenshots.
+timeout 15 adb -s "$serial" logcat -b crash -c
 capture() {
     local status=0
     # A frozen emulator never answers adb, so the capture gets a time limit.
-    timeout --kill-after=10 "$limit" "$here/capture-screenshots.sh" "$serial" "$variant" 2>"$errors" || status=$?
+    # After the limit it still needs time to store the device log.
+    timeout --kill-after=45 "$limit" "$here/capture-screenshots.sh" "$serial" "$variant" 2>"$errors" || status=$?
     cat "$errors" >&2
     return "$status"
 }
@@ -33,6 +37,13 @@ lost() {
     answers || { echo "$serial no longer answers"; return; }
     after=$(connection)
     [ -z "$before" ] || [ "$before" = "$after" ] || echo "adb connection $before was replaced by ${after:-none}"
+}
+
+# Why the capture is not repeated although the emulator is back; empty if nothing speaks against it.
+crashed() {
+    local log
+    log=$(timeout 15 adb -s "$serial" logcat -d -b crash 2>&1) || { echo "the crash log can't be read"; return; }
+    ! grep -Fq org.kysecurity.authenticator <<<"$log" || echo "the app crashed"
 }
 
 restart_emulator() {
@@ -53,18 +64,29 @@ restart_emulator() {
 
 capture && exit 0
 status=$?
+if [ "$status" -eq 3 ]; then
+    echo "The emulator answered, but the screen was wrong, so the screenshots are not repeated." >&2
+    exit 3
+fi
 reason=$(lost)
 if [ -z "$reason" ]; then
     echo "The screenshots failed and the emulator is still connected, so they are not repeated." >&2
     exit "$status"
 fi
-echo "::warning title=Screenshots repeated::The emulator was lost while the screenshots were taken ($reason). Repeating only that step, once."
+echo "The emulator was lost while the screenshots were taken ($reason)."
 timeout 15 adb kill-server
 timeout 15 adb start-server
 if ! wait_until_it_answers "$adb_wait"; then
     echo "Restarting adb did not help; restarting the emulator."
     restart_emulator || { echo "The emulator did not come back." >&2; cat "${RUNNER_TEMP:-/tmp}/emulator-restart.log" >&2; exit 1; }
+else
+    against=$(crashed)
+    if [ -n "$against" ]; then
+        echo "The emulator is back, but $against, so the screenshots are not repeated." >&2
+        exit "$status"
+    fi
 fi
+echo "::warning title=Screenshots repeated::The emulator was lost while the screenshots were taken ($reason). Repeating only that step, once."
 capture
 status=$?
 echo "The repeated screenshots ended with exit code $status."

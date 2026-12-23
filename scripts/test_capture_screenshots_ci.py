@@ -8,7 +8,7 @@ import unittest
 
 SCRIPT = pathlib.Path(__file__).with_name("capture-screenshots-ci.sh")
 
-# State is one file each: `device` (up, offline or frozen), `connection` (adb's number for it), `runs`, `emulators`.
+# State is one file each: `device` (up, offline or frozen), `connection` (adb's number for it), `crashes`, `runs`, `emulators`.
 ADB = r"""#!/bin/bash
 state=$(cat "$S/device")
 case "$*" in
@@ -19,6 +19,8 @@ case "$*" in
         [ "$state" != frozen ] || exec sleep 60
         [ "$state" = up ] || { echo "adb: device offline" >&2; exit 1; }
         echo 1 ;;
+    *"logcat -b crash -c") : >"$S/crashes" ;;
+    *"logcat -d -b crash") [ ! -e "$S/no-crash-log" ] || { echo "logcat: Unable to open log device" >&2; exit 1; }; cat "$S/crashes" ;;
 esac
 """
 EMULATOR = """#!/bin/bash
@@ -87,6 +89,35 @@ fi
         self.assert_result(self.run_with('echo offline >"$S/device"; echo "adb: device offline" >&2; exit 1'), 0, 2, True)
         self.assertEqual([], self.lines("emulators"))
 
+    def test_a_wrong_screen_is_never_repeated_even_if_the_connection_was_lost(self):
+        self.set("adb-restart-helps")
+        lose = 'echo offline >"$S/device"; echo "The screen stayed black: 01-signin.png" >&2; echo "adb: device offline" >&2; exit 3'
+        self.assert_result(self.run_with(lose), 3, 1, False)
+
+    def test_a_crash_of_the_app_is_not_repeated(self):
+        crashes = {
+            "Java": "E AndroidRuntime: Process: org.kysecurity.authenticator, PID: 4711",
+            "native": "F DEBUG   : pid: 4711, tid: 4711, name: authenticator  >>> org.kysecurity.authenticator <<<",
+        }
+        for kind, line in crashes.items():
+            with self.subTest(kind):
+                self.set("connection", "1")
+                (self.dir / "runs").unlink(missing_ok=True)
+                result = self.run_with(f'echo "{line}" >>"$S/crashes"; echo 2 >"$S/connection"; exit 255')
+                self.assert_result(result, 255, 1, False)
+                self.assertIn("the app crashed", result.stderr)
+
+    def test_other_crashes_do_not_stop_the_repeat(self):
+        self.set("crashes", "E AndroidRuntime: Process: org.kysecurity.authenticator, PID: 1 (before the screenshots)")
+        lose = 'echo "E AndroidRuntime: Process: com.android.systemui, PID: 9" >>"$S/crashes"; echo 2 >"$S/connection"; exit 255'
+        self.assert_result(self.run_with(lose), 0, 2, True)
+
+    def test_an_unreadable_crash_log_is_not_repeated(self):
+        self.set("no-crash-log")
+        result = self.run_with('echo 2 >"$S/connection"; exit 255')
+        self.assert_result(result, 255, 1, False)
+        self.assertIn("the crash log can't be read", result.stderr)
+
     def test_a_connection_that_came_back_by_itself_is_repeated(self):
         self.assert_result(self.run_with('echo 2 >"$S/connection"; exit 255'), 0, 2, True)
 
@@ -117,7 +148,9 @@ fi
 
     def test_an_emulator_that_stays_away_fails(self):
         self.set("emulator-broken")
-        self.assert_result(self.run_with('echo offline >"$S/device"; echo "adb: device offline" >&2; exit 1'), 1, 1, True)
+        result = self.run_with('echo offline >"$S/device"; echo "adb: device offline" >&2; exit 1')
+        self.assert_result(result, 1, 1, False)
+        self.assertIn("The emulator did not come back.", result.stderr)
 
 
 if __name__ == "__main__":
