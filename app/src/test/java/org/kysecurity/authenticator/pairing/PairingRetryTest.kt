@@ -91,6 +91,8 @@ class PairingRetryTest {
             answers(400, portal), answers(403, portal), answers(404), answers(408), answers(400, """{"message":"no"}"""),
             answers(400, """{"error":"something_else"}"""), answers(400, """{"error":{"code":"registration_failed"}}"""),
             answers(429, """{"error":"rate_limit_exceeded","error_description":"Too many requests"}"""),
+            answers(408, """{"error":"registration_failed"}"""), answers(408, """{"error":"invalid_request"}"""),
+            answers(429, """{"error":"registration_failed"}"""), answers(429, """{"error":"invalid_request"}"""),
             answers(302), answers(500, """{"error":"internal_error"}"""), answers(200, portal), answers(200, """{"success":false}"""),
         )) {
             unclear(answer)

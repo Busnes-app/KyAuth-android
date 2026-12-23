@@ -26,6 +26,7 @@ import org.kysecurity.authenticator.pairing.DeviceRevokeClient
 import org.kysecurity.authenticator.pairing.DeviceKeyGone
 import org.kysecurity.authenticator.pairing.DeviceSigningKey
 import org.kysecurity.authenticator.pairing.PairedAccount
+import org.kysecurity.authenticator.pairing.PairingCheck
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.pairing.PendingPairing
 import org.kysecurity.authenticator.pairing.PushCredential
@@ -72,7 +73,7 @@ class MultiServerTest {
 
     private fun challenge(paired: PairedAccount, id: String, expiresInMs: Long) = MfaChallenge(
         challengeId = id, matchDigits = "42", decoyDigits = listOf("17"), serverUrl = paired.serverUrl,
-        purpose = "login", expiresAtEpochMs = System.currentTimeMillis() + expiresInMs, pairingId = paired.id,
+        purpose = "login", expiresAtEpochMs = System.currentTimeMillis() + expiresInMs, pairingId = paired.id, deviceId = paired.deviceId,
     )
 
     private fun shown(body: (MainActivity, List<String>) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -123,6 +124,48 @@ class MultiServerTest {
 
     private fun pending(url: String, id: String, userId: String) =
         PendingPairing(id, "pending-$userId", url, userId, username = "carol", deviceName = "Fixture").also(PairingStore(context)::addPending)
+
+    @Test fun aRequestOfARemovedPendingPairingIsNeverShownUnderAnother() {
+        val requests = MfaPushChallengeStore(context)
+        val attempt = pending(b.serverUrl, b.id, "uc")
+        PairingStore(context).learnDeviceId(b.id, "uc", "dev-c")
+        requests.save(challenge(b, "cc", 60_000).copy(deviceId = "dev-c"))
+        shown { activity, texts ->
+            assertTrue(texts.toString(), "Approve request" in texts)
+            call(activity, "removePending", String::class.java to b.id, List::class.java to listOf(attempt.keyId))
+            assertFalse("Approve request" in texts(activity.window.decorView))
+            assertNull(requests.load(b.id))
+            // Nor can the card of an old window answer it with the other pairing.
+            requests.save(challenge(b, "cc", 60_000).copy(deviceId = "dev-c"))
+            call(
+                activity, "respondToChallenge",
+                MfaChallenge::class.java to challenge(b, "cc", 60_000).copy(deviceId = "dev-c"), PairedAccount::class.java to b,
+                Boolean::class.javaPrimitiveType!! to true, String::class.java to "42",
+            )
+            assertNull(requests.load(b.id))
+        }
+        assertEquals(listOf(a, b), PairingStore(context).accounts())
+    }
+
+    @Test fun aCheckGoesOnInTheWindowThatReplacedItsOwn() {
+        pending(b.serverUrl, b.id, "ub") // no push address, so the check ends without a prompt or a request
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var old: MainActivity
+            scenario.onActivity { old = it }
+            scenario.recreate()
+            scenario.onActivity { present ->
+                assertTrue(old !== present && old.isDestroyed)
+                val answered = mutableListOf<Pair<MainActivity, PairingCheck.Outcome>>()
+                val then: MainActivity.(PairingCheck.Outcome) -> Unit = { answered += this to it }
+                val questions = PairingCheck(PairingStore(context), PushStore(context)).questions(b.id, b.deviceId)
+                assertEquals(2, questions.size)
+                call(old, "checkPairing", List::class.java to questions, Function2::class.java to then)
+                assertEquals(1, answered.size)
+                assertTrue(answered.single().first === present)
+                assertEquals(PairingCheck.Outcome.Unclear, answered.single().second)
+            }
+        }
+    }
 
     @Test fun replacingAnotherPersonIsAskedAndCancelChangesNothing() {
         shown { activity, _ ->

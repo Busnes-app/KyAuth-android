@@ -553,7 +553,7 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                             // Lands in this window, or the one now on screen if this one was recreated meanwhile.
-                            runOnUiThread { with(this@MainActivity.takeUnless { it.isFinishing || it.isDestroyed } ?: currentWindow() ?: this@MainActivity) {
+                            runOnUiThread { with(presentWindow()) {
                                 registering = false
                                 pairingInProgress.set(false)
                                 val shown = !isFinishing && !isDestroyed // false only when every window has gone
@@ -1582,25 +1582,31 @@ class MainActivity : AppCompatActivity() {
 
     private fun pairingCheck() = PairingCheck(store, PushStore(this))
 
-    /** Asks the server which of [questions]' keys it holds, one prompt for each. Only ever after the person's own tap. */
-    private fun checkPairing(questions: List<PairingCheck.Question>, then: (PairingCheck.Outcome) -> Unit = ::showCheckOutcome) {
+    /** This window, or the one now on screen if this one was recreated meanwhile, as by turning the phone. */
+    private fun presentWindow(): MainActivity = takeUnless { it.isFinishing || it.isDestroyed } ?: currentWindow() ?: this
+
+    /**
+     * Asks the server which of [questions]' keys it holds, one prompt for each. Only ever after the
+     * person's own tap. [then] runs on the window that is present by then, so it opens nothing on an old one.
+     */
+    private fun checkPairing(questions: List<PairingCheck.Question>, then: MainActivity.(PairingCheck.Outcome) -> Unit = { showCheckOutcome(it) }) {
         if (questions.isEmpty()) return renderContent()
         val others = pairingCheck().replaced(questions)
         if (others.isEmpty()) return runCheck(questions, others, then)
         AlertDialog.Builder(this)
             .setTitle(branded(R.string.pairing_title))
             .setMessage(replacingOthers(others))
-            .setNegativeButton("Cancel") { _, _ -> then(PairingCheck.Outcome.Cancelled) }
-            .setOnCancelListener { then(PairingCheck.Outcome.Cancelled) }
+            .setNegativeButton("Cancel") { _, _ -> then(this, PairingCheck.Outcome.Cancelled) }
+            .setOnCancelListener { then(this, PairingCheck.Outcome.Cancelled) }
             .setPositiveButton("Replace") { _, _ -> runCheck(questions, others, then) }
             .showKyDialog()
             .getButton(DialogInterface.BUTTON_NEGATIVE)?.requestFocus()
     }
 
-    private fun runCheck(questions: List<PairingCheck.Question>, agreed: List<OtherPerson>, then: (PairingCheck.Outcome) -> Unit) {
+    private fun runCheck(questions: List<PairingCheck.Question>, agreed: List<OtherPerson>, then: MainActivity.(PairingCheck.Outcome) -> Unit) {
         val check = pairingCheck()
-        check.run(questions, { question, answer -> askServer(check, question, answer) }, agreed) { outcome ->
-            with(takeUnless { it.isFinishing || it.isDestroyed } ?: currentWindow() ?: this) {
+        check.run(questions, { question, answer -> presentWindow().askServer(check, question, answer) }, agreed) { outcome ->
+            with(presentWindow()) {
                 val asked = questions.first().account
                 // A request to a device this phone no longer is can't be answered.
                 if (outcome is PairingCheck.Outcome.Confirmed || (outcome is PairingCheck.Outcome.NotPaired && !outcome.kept)) {
@@ -1615,7 +1621,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (isDestroyed) return@run
                 renderContent()
-                then(outcome)
+                then(this, outcome)
             }
         }
     }
@@ -1771,9 +1777,8 @@ class MainActivity : AppCompatActivity() {
         if (challenge.pairingId != account.id || challenge.serverUrl.trim() != account.serverUrl.trim()) {
             challengeStore.clear(challenge.pairingId, challenge.challengeId)
         }
-        val stored = challengeStore.load(account.id)
-        if (stored?.challengeId != challenge.challengeId) {
-            pendingChallenge = stored // whatever is still open, possibly a newer request
+        if (!mayAnswer(challenge, account)) {
+            pendingChallenge = storedChallenge() // whatever is still open, possibly a newer request
             renderContent()
             return
         }
@@ -1802,6 +1807,13 @@ class MainActivity : AppCompatActivity() {
             if (approve) "Approve sign-in match $digits" else "Deny sign-in request",
             sig,
             onAuthenticated = { authedSig ->
+                // Answered, removed or paired again while the prompt showed.
+                if (!mayAnswer(challenge, account) || pairingCheck().questions(account.id, account.deviceId).isNotEmpty()) {
+                    toast(PAIRINGS_CHANGED)
+                    pendingChallenge = storedChallenge()
+                    if (!isDestroyed) renderContent()
+                    return@showForSignature
+                }
                 val signature = runCatching { DeviceSigningKey.sign(payload, authedSig) }.getOrElse {
                     toast(keyProblem(it))
                     return@showForSignature
@@ -2617,11 +2629,12 @@ class MainActivity : AppCompatActivity() {
      */
     private fun unpairIdentity(account: PairedAccount) {
         val questions = pairingCheck().questions(account.id, account.deviceId)
+        val attempts = store.pending(account.id)
         if (questions.isNotEmpty()) return checkPairing(questions) { outcome ->
             when (outcome) {
                 is PairingCheck.Outcome.Confirmed -> unpairIdentity(outcome.account)
                 PairingCheck.Outcome.Cancelled -> Unit
-                else -> confirmUnpairUnchecked(account)
+                else -> confirmUnpairUnchecked(account, attempts)
             }
         }
         // Every step that reads or deletes the device key holds the pairing guard. The steps
@@ -2657,10 +2670,10 @@ class MainActivity : AppCompatActivity() {
         }, onFailed = { toast("Unlock required: $it") })
     }
 
-    /** The server did not say which key it holds, so it can't be asked to remove this phone. */
-    private fun confirmUnpairUnchecked(account: PairedAccount) {
+    /** The server did not say which key it holds, so it can't be asked to remove this phone. [attempts] were pending before it was asked. */
+    private fun confirmUnpairUnchecked(account: PairedAccount, attempts: List<PendingPairing>) {
+        if (account !in store.accounts() || store.pending(account.id) != attempts) return toast(PAIRINGS_CHANGED)
         val key = runCatching { DeviceSigningKey.existingPublicKeyBase64(account.keyId) }.getOrElse { return toast(keyProblem(it)) }
-        val attempts = store.pending(account.id)
         AlertDialog.Builder(this)
             .setTitle("Unpair Device")
             .setMessage(branded(R.string.unpair_unchecked))
@@ -2728,15 +2741,20 @@ class MainActivity : AppCompatActivity() {
         MfaPushChallengeStore(this).clearAll()
     }
 
-    /** The stored request that expires first, of any pairing. */
+    /** The stored request that expires first, of any pairing. One whose pairing is gone is deleted: nothing else may answer it. */
     private fun storedChallenge(): MfaChallenge? = MfaPushChallengeStore(this).let { requests ->
-        (store.accounts().map { it.id } + store.pending().map { it.id }).distinct().mapNotNull { requests.load(it) }.minByOrNull { it.expiresAtEpochMs }
+        (store.accounts().map { it.id } + store.pending().map { it.id }).distinct().mapNotNull { requests.load(it) }
+            .filter { request -> (answering(request) != null).also { if (!it) requests.clear(request.pairingId, request.challengeId) } }
+            .minByOrNull { it.expiresAtEpochMs }
     }
 
-    /** The pairing [challenge] came to, stored or pending: the one that is the device it names. */
-    private fun answering(challenge: MfaChallenge): PairedAccount? =
-        (store.accounts() + store.pending().mapNotNull { it.paired() }).filter { it.id == challenge.pairingId }
-            .let { all -> all.firstOrNull { it.deviceId == challenge.deviceId } ?: all.firstOrNull() }
+    /** The pairing [challenge] came to, stored or pending. Reads them afresh: a push stores what it learned before its request. */
+    private fun answering(challenge: MfaChallenge): PairedAccount? = IncomingPush.answering(challenge, store.accounts(), store.pending())
+
+    /** Whether [challenge] is still stored and [account], with this key, is still the pairing it came to. */
+    private fun mayAnswer(challenge: MfaChallenge, account: PairedAccount): Boolean =
+        MfaPushChallengeStore(this).load(account.id)?.challengeId == challenge.challengeId &&
+            answering(challenge)?.let { it.deviceId == account.deviceId && it.keyId == account.keyId } == true
 
     /** `host[:port]` of [account]'s server, as the request card shows it. */
     private fun serverName(account: PairedAccount) = serverName(account.serverUrl)

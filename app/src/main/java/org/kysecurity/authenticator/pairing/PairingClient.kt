@@ -16,6 +16,9 @@ internal const val NEEDS_USER_ID = "Pairing with a token needs the user ID. Scan
 /** KyIdentity's own refusals of a registration. Any other 4xx may come from a proxy or a portal, so it settles nothing. */
 private val REFUSALS = setOf("registration_failed", "invalid_request")
 
+/** Never a refusal, whatever the body says: the server may still take the request, or have taken it. */
+private val NOT_REFUSED = setOf(408, 429)
+
 /** The server, or something before it, says that it gave no answer. */
 private val NO_ANSWER = setOf(502, 503, 504)
 private const val RETRY_WITHIN_MS = 90_000L
@@ -64,7 +67,7 @@ class PairingClient(
             Result.failure(e)
         }
         first.onSuccess {
-            if (it.status in 400..499 && it.errorCode in REFUSALS) throw PairingRefused(it.error("Pairing failed"))
+            if (it.status in 400..499 && it.status !in NOT_REFUSED && it.errorCode in REFUSALS) throw PairingRefused(it.error("Pairing failed"))
         }
         val answered = first.getOrNull()?.takeUnless { it.status in NO_ANSWER }
         val reply = answered ?: run {

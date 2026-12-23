@@ -218,6 +218,13 @@ class PairingAttemptTest {
         assertNothingChanged(phone.started())
     }
 
+    @Test fun cleanUpNeverDeletesAPendingPairingsKey() {
+        lateinit var key: String
+        assertThrows(PairingUnclear::class.java) { phone.pair(A, "dev-a") { key = it.publicKeyBase64; throw IOException("timeout") } }
+        phone.pairingPrefs.edit().putString("unused_keys", """["${phone.store.pending().single().keyId}"]""").commit()
+        assertPending(phone.started(), A, key)
+    }
+
     @Test fun anotherPersonsPairingIsReplacedOnlyIfAgreed() {
         val alice = listOf(OtherPerson("u", null))
         assertEquals(alice, phone.store.others("$A/", "v"))
