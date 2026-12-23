@@ -45,11 +45,13 @@
     <string name="remove_pending" tools:ignore="StringFormatCount">Remove it from this phone? If %2$s already uses it, this phone can no longer approve sign-ins for it. You then need another factor, a recovery code or an administrator.</string>
     <string name="remove_pending_kept" tools:ignore="StringFormatCount">Remove the new pairing and keep the old one? If %2$s already uses the new one, this phone can no longer approve sign-ins. You then need another factor, a recovery code or an administrator.</string>
     <string name="check_not_paired" tools:ignore="StringFormatCount">%2$s does not have this phone, so the unconfirmed pairing was removed. Get a new code to pair.</string>
+    <string name="check_not_paired_other" tools:ignore="StringFormatCount">%2$s does not have the new pairing, so it was removed. Your existing pairing was kept. Get a new code to try again.</string>
     <string name="check_not_paired_kept" tools:ignore="StringFormatCount">The old pairing with %2$s no longer works, and the new one is not confirmed yet. Both are kept. Sign in again: if the new pairing works, this phone gets a request. If none arrives, pair again with a new code.</string>
     <string name="check_clock_wrong">This phone\'s clock is wrong by more than 5 minutes. Set the time, then check again.</string>
-    <string name="check_key_gone" tools:ignore="StringFormatCount">This phone can no longer use one of the keys, so %2$s could not be asked about it. Pair again with a new code.</string>
+    <string name="check_key_gone" tools:ignore="StringFormatCount">This phone can no longer use a pairing key, so %2$s could not be asked about it. Pair again with a new code.</string>
     <string name="check_unclear" tools:ignore="StringFormatCount">%2$s gave no clear answer. Nothing was changed. Check again later.</string>
-    <string name="unpair_unchecked" tools:ignore="StringFormatCount">%2$s confirmed neither pairing, so it can\'t be told to remove this phone. The new pairing may still work, and unpairing removes both. Unpair here anyway? If this phone is your only factor, you then need a recovery code or an administrator to sign in.</string>
+    <string name="unpair_unclear" tools:ignore="StringFormatCount">It is not clear which pairing %2$s uses, so it can\'t be told to remove this phone. The old or the new one may still work, and unpairing removes both. Unpair here anyway? If this phone is your only factor, you then need a recovery code or an administrator to sign in.</string>
+    <string name="unpair_refused" tools:ignore="StringFormatCount">%2$s confirmed neither pairing, so it can\'t be told to remove this phone. The new pairing may still work, and unpairing removes both. Unpair here anyway? If this phone is your only factor, you then need a recovery code or an administrator to sign in.</string>
     <string name="attested_strongbox">Attested: StrongBox</string>
     <string name="attested_tee">Attested: TEE</string>
     <string name="attested_none">Not attested. Pair again to attest this phone.</string>

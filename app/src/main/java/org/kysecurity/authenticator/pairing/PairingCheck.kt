@@ -41,8 +41,11 @@ class PairingCheck(
     sealed interface Outcome {
         /** [account] is stored and its key is the one the server holds. */
         class Confirmed(val account: PairedAccount) : Outcome
-        /** The server holds none of the keys. [kept]: a stored pairing is among them, and the person decides. */
-        class NotPaired(val kept: Boolean) : Outcome
+        /**
+         * The server holds none of the keys. [kept]: a stored pairing is among them, and the person decides.
+         * [otherStays]: the pending ones are gone, but another account's pairing with this server was not asked about and stays.
+         */
+        class NotPaired(val kept: Boolean, val otherStays: Boolean = false) : Outcome
         data object ClockWrong : Outcome
         data object KeyGone : Outcome
         data object Unclear : Outcome
@@ -130,9 +133,10 @@ class PairingCheck(
     private fun refused(questions: List<Question>): Outcome {
         if (questions.any { !it.pending }) return Outcome.NotPaired(kept = true)
         return runCatching {
+            val otherStays = store.accounts().any { it.id == questions.firstOrNull()?.account?.id }
             store.dropPending(questions.map { it.account.keyId })
             runCatching { cleanUp() }
-            Outcome.NotPaired(kept = false)
+            Outcome.NotPaired(kept = false, otherStays)
         }.getOrDefault(Outcome.Unclear)
     }
 
