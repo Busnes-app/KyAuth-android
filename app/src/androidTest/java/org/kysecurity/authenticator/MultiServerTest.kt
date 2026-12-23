@@ -1,8 +1,6 @@
 package org.kysecurity.authenticator
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -23,13 +21,15 @@ import org.junit.runner.RunWith
 import org.kysecurity.authenticator.mfa.MfaChallenge
 import org.kysecurity.authenticator.mfa.MfaPushChallengeStore
 import org.kysecurity.authenticator.pairing.DeviceRevokeClient
+import org.kysecurity.authenticator.pairing.DeviceKeyGone
 import org.kysecurity.authenticator.pairing.DeviceSigningKey
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.pairing.PushCredential
 import org.kysecurity.authenticator.pairing.PushStore
+import org.kysecurity.authenticator.pairing.makeTestDeviceKey
+import org.kysecurity.authenticator.pairing.withFailingKeyStore
 import org.kysecurity.authenticator.security.AppLockManager
-import java.security.KeyPairGenerator
 
 /** Two paired servers in one KyAuth. Fake unlocked state; does not simulate biometric authentication. */
 @RunWith(AndroidJUnit4::class)
@@ -164,10 +164,7 @@ class MultiServerTest {
             // Left after the start's own cleanup, as by a re-pair whose old key could not be deleted.
             val missed = PairingStore(context).stageKey(b.id)
             try {
-                // A real device key would need a screen lock, which this class runs without.
-                KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
-                    initialize(KeyGenParameterSpec.Builder(DeviceSigningKey.alias(missed), KeyProperties.PURPOSE_SIGN).build())
-                }.generateKeyPair()
+                makeTestDeviceKey(missed)
                 assertNotNull(DeviceSigningKey.existingPublicKeyBase64(missed))
                 call(
                     activity, "finishUnpair",
@@ -179,6 +176,49 @@ class MultiServerTest {
                 DeviceSigningKey.deleteKey(missed)
             }
         }
+    }
+
+    @Test fun aKeystoreThatFailsKeepsThePairingAndTheRequest() {
+        val keyed = b.copy(repairedKeyId = "multi-server-test")
+        PairingStore(context).save(keyed)
+        makeTestDeviceKey(keyed.keyId)
+        try {
+            val request = challenge(keyed, "cb", 60_000)
+            MfaPushChallengeStore(context).save(request)
+            val key = DeviceSigningKey.existingPublicKeyBase64(keyed.keyId)
+            shown { activity, _ ->
+                withFailingKeyStore {
+                    call(activity, "unpairIdentity", PairedAccount::class.java to keyed)
+                    // Also when it fails only once the server has answered.
+                    call(
+                        activity, "finishUnpair",
+                        DeviceRevokeClient.Outcome::class.java to DeviceRevokeClient.Outcome.REVOKED,
+                        PairedAccount::class.java to keyed, String::class.java to null,
+                    )
+                    call(
+                        activity, "respondToChallenge",
+                        MfaChallenge::class.java to request, PairedAccount::class.java to keyed,
+                        Boolean::class.javaPrimitiveType!! to true, String::class.java to "42",
+                    )
+                }
+                val said = listOf(IllegalStateException("keystore is down"), DeviceKeyGone()).map {
+                    call(activity, "keyProblem", Throwable::class.java to it) as String
+                }
+                assertTrue(said.toString(), "Try again" in said[0] && "pair" !in said[0] && "pair it again" in said[1])
+            }
+            assertEquals(listOf(a, keyed), PairingStore(context).accounts())
+            assertEquals(key, DeviceSigningKey.existingPublicKeyBase64(keyed.keyId))
+            assertEquals("cb", MfaPushChallengeStore(context).load(keyed.id)?.challengeId)
+        } finally {
+            DeviceSigningKey.deleteKey(keyed.keyId)
+        }
+    }
+
+    @Test fun aPairingWhoseKeyIsGoneCanStillBeUnpaired() {
+        val keyless = b.copy(repairedKeyId = "multi-server-test-gone")
+        PairingStore(context).save(keyless)
+        shown { activity, _ -> call(activity, "unpairIdentity", PairedAccount::class.java to keyless) }
+        assertEquals(listOf(a), PairingStore(context).accounts())
     }
 
     @Test fun unpairingOneServerKeepsTheOther() {

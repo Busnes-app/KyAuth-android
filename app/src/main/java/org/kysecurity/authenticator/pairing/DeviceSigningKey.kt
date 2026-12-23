@@ -2,6 +2,7 @@ package org.kysecurity.authenticator.pairing
 
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Log
 import java.security.KeyPair
@@ -19,6 +20,9 @@ data class GeneratedDeviceKey(
     val attestationChain: List<String>,
 )
 
+/** The Keystore answered and the device key is not there, or can never sign again. Only pairing again helps. */
+class DeviceKeyGone(cause: Throwable? = null) : IllegalStateException("The device key is missing. Pair this phone again.", cause)
+
 /** Creates and deletes device keys by [PairedAccount.keyId]; a test fakes the Keystore here. */
 interface DeviceKeys {
     fun regenerate(keyId: String, challenge: ByteArray): GeneratedDeviceKey
@@ -33,6 +37,7 @@ object DeviceSigningKey : DeviceKeys {
     // Storage contract: the alias paired devices already hold. Renaming it makes the lookup miss,
     // and the phone must then be paired again.
     private const val LEGACY_ALIAS = "kysignon-device-signing-v1"
+    private const val UNREADABLE = "The device key could not be read."
 
     /** One key per pairing, named by [PairedAccount.keyId]; the pairing from before KyAuth held several keeps the frozen alias. */
     internal fun alias(keyId: String) =
@@ -45,16 +50,24 @@ object DeviceSigningKey : DeviceKeys {
         testKeyPair = keyPair
     }
 
-    /** The current key's public half, or null when there is none. */
-    fun existingPublicKeyBase64(keyId: String): String? = runCatching {
-        val publicKey = testKeyPair?.public
-            ?: KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }.getCertificate(alias(keyId))?.publicKey
-        publicKey?.let { Base64.getEncoder().encodeToString(it.encoded) }
-    }.getOrNull()
+    /** Opens the Keystore for every lookup; a device test makes it fail. */
+    @Volatile
+    internal var keyStore: () -> KeyStore = ::openKeyStore
+
+    internal fun openKeyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+
+    /** The current key's public half, or null when there certainly is none. Throws when the Keystore can't say. */
+    fun existingPublicKeyBase64(keyId: String): String? {
+        testKeyPair?.let { return Base64.getEncoder().encodeToString(it.public.encoded) }
+        val keyStore = keyStore()
+        if (!keyStore.containsAlias(alias(keyId))) return null
+        return Base64.getEncoder().encodeToString(checkNotNull(keyStore.getCertificate(alias(keyId))) { UNREADABLE }.publicKey.encoded)
+    }
 
     /**
-     * Prepares to sign with the key [regenerate] made when this phone was paired. Throws when it is
-     * gone: the server knows only that key, so a new one could sign nothing until the phone is paired again.
+     * Prepares to sign with the key [regenerate] made when this phone was paired. Never makes one: the
+     * server knows only that key. Throws [DeviceKeyGone] when it certainly can't be used again, and
+     * anything else when the Keystore failed: trying again may help, so nothing may be deleted for it.
      */
     fun initSignature(keyId: String): Signature {
         val signature = Signature.getInstance("SHA256withECDSA")
@@ -62,10 +75,14 @@ object DeviceSigningKey : DeviceKeys {
             signature.initSign(it.private)
             return signature
         }
-        val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
-        val privateKey = keyStore.getKey(alias(keyId), null) as? PrivateKey
-            ?: error("The device key is missing. Pair this phone again.")
-        signature.initSign(privateKey)
+        val keyStore = keyStore()
+        if (!keyStore.containsAlias(alias(keyId))) throw DeviceKeyGone()
+        val privateKey = checkNotNull(keyStore.getKey(alias(keyId), null) as? PrivateKey) { UNREADABLE }
+        try {
+            signature.initSign(privateKey)
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            throw DeviceKeyGone(e)
+        }
         return signature
     }
 
@@ -77,7 +94,7 @@ object DeviceSigningKey : DeviceKeys {
     override fun deleteKey(keyId: String): Boolean {
         testKeyPair = null
         return runCatching {
-            val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+            val keyStore = keyStore()
             if (keyStore.containsAlias(alias(keyId))) {
                 keyStore.deleteEntry(alias(keyId))
             }

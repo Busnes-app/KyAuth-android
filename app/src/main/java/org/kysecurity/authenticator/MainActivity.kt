@@ -57,6 +57,7 @@ import org.kysecurity.authenticator.mfa.RequestCardText
 import org.kysecurity.authenticator.pairing.AttestationChallenge
 import org.kysecurity.authenticator.pairing.NEEDS_USER_ID
 import org.kysecurity.authenticator.pairing.attestationSummary
+import org.kysecurity.authenticator.pairing.DeviceKeyGone
 import org.kysecurity.authenticator.pairing.DeviceSigningKey
 import org.kysecurity.authenticator.pairing.ManualPairingRoute
 import org.kysecurity.authenticator.pairing.ManualPairingRouter
@@ -1568,10 +1569,10 @@ class MainActivity : AppCompatActivity() {
         val message = runCatching { PushRefreshClient.message(account.serverUrl, account.deviceId, issuedAt, credential) }
             .getOrElse { return toast("This pairing cannot reconnect. Unpair ${BuildConfig.BRAND_NAME}, then pair it again.") }
         val signature = runCatching { DeviceSigningKey.initSignature(account.keyId) }
-            .getOrElse { return toast("Unable to use the device key. Unpair ${BuildConfig.BRAND_NAME}, then pair it again.") }
+            .getOrElse { return toast(keyProblem(it)) }
         VaultUnlockPrompt.showForSignature(this, "Reconnect sign-in requests", signature, onAuthenticated = { authenticated ->
             val signed = runCatching { DeviceSigningKey.sign(message, authenticated) }
-                .getOrElse { return@showForSignature toast("Unable to use the device key. Unpair ${BuildConfig.BRAND_NAME}, then pair it again.") }
+                .getOrElse { return@showForSignature toast(keyProblem(it)) }
             Thread {
                 val result = PushRefreshClient().refresh(account.serverUrl, account.deviceId, credential, issuedAt, signed)
                 runOnUiThread {
@@ -1595,6 +1596,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun registerUnifiedPush(instances: Collection<String>, onResult: (String?) -> Unit) =
         UnifiedPushRegistrar.register(this, instances, { it.showKyDialog() }, onResult)
+
+    /** What to tell the user when the device key can't sign: only a key that is certainly gone means pairing again. */
+    private fun keyProblem(e: Throwable) = if (e is DeviceKeyGone) {
+        "This phone's device key is gone. Unpair ${BuildConfig.BRAND_NAME}, then pair it again."
+    } else {
+        "This phone could not use its device key just now. Try again."
+    }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
@@ -1632,9 +1640,8 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "This pairing cannot answer the request. Unpair ${BuildConfig.BRAND_NAME}, then pair it again.", Toast.LENGTH_LONG).show()
             return
         }
-        val unauthorized = "Unable to authorize this request. Use your fingerprint or re-pair ${BuildConfig.BRAND_NAME}."
         val sig = runCatching { DeviceSigningKey.initSignature(account.keyId) }.getOrElse {
-            toast("Unable to use the device key. Unpair ${BuildConfig.BRAND_NAME}, then pair it again.")
+            toast(keyProblem(it))
             return
         }
         VaultUnlockPrompt.showForSignature(
@@ -1643,7 +1650,7 @@ class MainActivity : AppCompatActivity() {
             sig,
             onAuthenticated = { authedSig ->
                 val signature = runCatching { DeviceSigningKey.sign(payload, authedSig) }.getOrElse {
-                    Toast.makeText(this, unauthorized, Toast.LENGTH_LONG).show()
+                    toast(keyProblem(it))
                     return@showForSignature
                 }
                 Thread {
@@ -2449,30 +2456,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** One prompt signs the revoke. Only KyIdentity refusing to drop a required factor keeps the pairing. */
+    /**
+     * One prompt signs the revoke. KyIdentity refusing to drop a required factor keeps the pairing, and so
+     * does a Keystore that fails: only a key that is certainly gone is unpaired without telling the server.
+     */
     private fun unpairIdentity(account: PairedAccount) {
         // Every step that reads or deletes the device key holds the pairing guard. The steps
         // run on the UI thread, where pairings are claimed, so none can start between release and cleanup.
         if (!pairingInProgress.compareAndSet(false, true)) return toast(ACCOUNT_BUSY)
         val issuedAt = System.currentTimeMillis()
         val message = runCatching { DeviceRevokeClient.message(account.serverUrl, account.deviceId, issuedAt) }.getOrNull()
-        val signature = message?.let { runCatching { DeviceSigningKey.initSignature(account.keyId) }.getOrNull() }
+        val signature = runCatching { DeviceSigningKey.initSignature(account.keyId) }
         // A re-pair can keep the device id, so the key names this pairing.
-        val key = DeviceSigningKey.existingPublicKeyBase64(account.keyId)
+        val key = runCatching { DeviceSigningKey.existingPublicKeyBase64(account.keyId) }
         pairingInProgress.set(false)
-        if (message == null || signature == null) return finishUnpair(DeviceRevokeClient.Outcome.FAILED, account, key)
-        VaultUnlockPrompt.showForSignature(this, "Unpair from ${BuildConfig.IDENTITY_NAME}", signature, onAuthenticated = { authenticated ->
+        val failed = signature.exceptionOrNull()?.takeUnless { it is DeviceKeyGone } ?: key.exceptionOrNull()
+        if (failed != null) return toast(keyProblem(failed))
+        if (message == null || signature.isFailure) return finishUnpair(DeviceRevokeClient.Outcome.FAILED, account, key.getOrNull())
+        VaultUnlockPrompt.showForSignature(this, "Unpair from ${BuildConfig.IDENTITY_NAME}", signature.getOrThrow(), onAuthenticated = { authenticated ->
             if (!pairingInProgress.compareAndSet(false, true)) return@showForSignature toast(ACCOUNT_BUSY)
-            val signed = runCatching { DeviceSigningKey.sign(message, authenticated) }.getOrNull()
-            if (signed == null) {
+            val signed = runCatching { DeviceSigningKey.sign(message, authenticated) }.getOrElse {
                 pairingInProgress.set(false)
-                return@showForSignature finishUnpair(DeviceRevokeClient.Outcome.FAILED, account, key)
+                return@showForSignature toast(keyProblem(it))
             }
             Thread {
                 val outcome = DeviceRevokeClient.revoke(account.serverUrl, account.deviceId, issuedAt, signed)
                 runOnUiThread {
                     pairingInProgress.set(false)
-                    finishUnpair(outcome, account, key)
+                    finishUnpair(outcome, account, key.getOrNull())
                 }
             }.start()
         }, onFailed = { toast("Unlock required: $it") })
@@ -2481,7 +2492,9 @@ class MainActivity : AppCompatActivity() {
     private fun finishUnpair(outcome: DeviceRevokeClient.Outcome, account: PairedAccount, key: String?) {
         // An answer that arrives after this pairing was already removed or replaced must not delete the current key.
         if (runCatching { store.accounts().none { it.id == account.id && it.deviceId == account.deviceId && it.keyId == account.keyId } }.getOrDefault(true)) return
-        if (key != DeviceSigningKey.existingPublicKeyBase64(account.keyId)) return
+        // Unknown is not absent: the pairing stays, and unpairing again finishes it, also if the server has removed it.
+        val stored = runCatching { DeviceSigningKey.existingPublicKeyBase64(account.keyId) }.getOrElse { return toast(keyProblem(it)) }
+        if (key != stored) return
         if (outcome != DeviceRevokeClient.Outcome.REQUIRED_FACTOR) {
             if (store.accounts().size > 1) {
                 // Other servers stay paired: only this one's instance, push state, request, key and account go.

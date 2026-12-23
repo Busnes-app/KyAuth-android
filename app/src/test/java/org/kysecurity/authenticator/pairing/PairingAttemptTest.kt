@@ -103,7 +103,7 @@ class PairingAttemptTest {
     }
 
     @Test fun aFailedRegistrationKeepsTheOldPairing() {
-        for (failure in listOf(IOException("timeout"), IllegalStateException("HTTP 503"), IllegalStateException(REPLY_UNVERIFIED))) {
+        for (failure in listOf(IOException("timeout"), IllegalStateException("HTTP 503"), IllegalStateException(REPLY_UNVERIFIED), IllegalStateException(OTHER_ACCOUNT))) {
             assertEquals(failure, assertThrows(failure.javaClass) { phone.pair(A, "dev-a") { throw failure } })
             assertNothingChanged(phone)
         }

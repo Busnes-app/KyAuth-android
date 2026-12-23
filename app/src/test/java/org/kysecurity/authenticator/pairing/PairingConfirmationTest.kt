@@ -11,9 +11,9 @@ class PairingConfirmationTest {
         QrPairing(url, pairingToken = "t", userId = userId, username = "mallory")
 
     @Test fun aNewServerIsNamedWithItsPort() {
-        assertEquals("QR code read. Pair this device with id.example:8443?", pairingQuestion(code("u1"), null))
-        assertEquals("QR code read. Pair this device with id.example:9443?", pairingQuestion(code("u1", "https://id.example:9443"), null))
-        assertEquals("QR code read. Pair this device with id.example?", pairingQuestion(code("u1", "https://id.example:443"), null))
+        assertEquals("QR code read. Pair this device with id.example:8443 as user ID u1?", pairingQuestion(code("u1"), null))
+        assertEquals("QR code read. Pair this device with id.example:9443 as user ID u1?", pairingQuestion(code("u1", "https://id.example:9443"), null))
+        assertEquals("QR code read. Pair this device with id.example as user ID u1?", pairingQuestion(code("u1", "https://id.example:443"), null))
     }
 
     @Test fun theSameUserIdIsSaidAndNeverCalledTheSameAccount() {
@@ -33,6 +33,7 @@ class PairingConfirmationTest {
             val text = pairingQuestion(code(id), stored)
             assertTrue(text, "for another account." in text)
             assertFalse(text, id in text)
+            assertEquals("QR code read. Pair this device with id.example:8443?", pairingQuestion(code(id), null))
         }
     }
 

@@ -10,6 +10,8 @@
 - The pairing question names the server with its port, and says which account a repeated pairing replaces.
 - A suite app's sign-in is refused if this phone was paired with another account after the app asked.
 - If this phone's device key is missing, answering a request says to pair again. It no longer creates a key the server doesn't know.
+  If Android can't read the key just then, the app says to try again and keeps the pairing.
+- The pairing question shows the user ID, and the server must confirm the account shown.
 
 ## 0.6.2 — 2026-12-14
 
