@@ -166,7 +166,7 @@ class PairingAttemptTest {
         assertTrue(dead.store.accounts().none { dead.store.rePairUnconfirmed(it.id) })
     }
 
-    @Test fun aFailureStaysUnconfirmedUntilTheUserWasTold() {
+    @Test fun aFailureStaysUnconfirmedUntilTheUserClosedItsMessage() {
         val id = PairedAccount.LEGACY_ID
         assertThrows(IOException::class.java) { phone.pair(A, "dev-a") { throw IOException("timeout") } }
         assertTrue(phone.store.rePairUnconfirmed(id))

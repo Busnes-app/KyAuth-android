@@ -136,7 +136,7 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
 
     /**
      * Records, before the server is asked, that a re-pair of [id] may replace its key there. Still set
-     * when nobody saw how that ended, because the process died: the stored key may no longer work.
+     * until the user has seen how that ended: the stored key may no longer work.
      * [save], [remove] and [rePairSettled] end it. Nothing to record while [id] holds no pairing.
      */
     fun rePairSent(id: String): Unit = synchronized(LOCK) {
@@ -146,7 +146,7 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
 
     fun rePairUnconfirmed(id: String): Boolean = synchronized(LOCK) { id in strings(UNCONFIRMED) }
 
-    /** The user was told how the re-pair of [id] failed. */
+    /** The user closed the message saying how the re-pair of [id] failed. */
     fun rePairSettled(id: String): Unit = synchronized(LOCK) { write(UNCONFIRMED, strings(UNCONFIRMED) - id) }
 
     /** Deletes the keys of unfinished and replaced pairings, never a stored pairing's. Not for use during a pairing. */
