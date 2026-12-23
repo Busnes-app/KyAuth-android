@@ -161,6 +161,43 @@ class SignOnResponseBindingTest {
         }
     }
 
+    /** The phone is paired again after the approval, or while the server redeems it: no token leaves. */
+    @Test
+    fun aReplacementDuringTheApprovalOrTheRedemptionHandsOverNoToken() {
+        makeTestDeviceKey(OLD)
+        val before = asked.copy(repairedKeyId = OLD)
+        val token = TokenResult.Success("token")
+        fun deliver(activity: SignOnActivity, request: SignOnRequest.Proceed) =
+            call(activity, "deliver", TokenResult.Success::class.java to token, SignOnRequest.Proceed::class.java to request)
+        try {
+            for (after in listOf(
+                before.copy(username = "bob", userId = "u2", deviceId = "d2", repairedKeyId = NEW),
+                before.copy(repairedKeyId = NEW),
+                null,
+            )) for (redeeming in listOf(false, true)) {
+                openWhilePairedAs(before) { spy, scenario, request ->
+                    scenario.onActivity { activity ->
+                        val signature = call(activity, "signatureFor", SignOnRequest.Proceed::class.java to request) as Signature
+                        PairingStore(activity).run { if (after == null) remove(before.id) else save(after) }
+                        if (redeeming) deliver(activity, request)
+                        else call(activity, "signAndRedeem", SignOnRequest.Proceed::class.java to request, Signature::class.java to signature)
+                    }
+                    assertTrue(spy.called.await(10, TimeUnit.SECONDS))
+                    assertEquals(AccountManager.ERROR_CODE_BAD_REQUEST to "This phone was paired again. Start the sign-in again.", spy.error)
+                    assertEquals(1, spy.calls.get())
+                }
+            }
+            openWhilePairedAs(before) { spy, scenario, request ->
+                scenario.onActivity { deliver(it, request) }
+                assertTrue(spy.called.await(10, TimeUnit.SECONDS))
+                assertNull(spy.error) // unchanged: the token goes out
+            }
+        } finally {
+            DeviceSigningKey.deleteKey(OLD)
+            DeviceSigningKey.deleteKey(NEW)
+        }
+    }
+
     @Test
     fun aKeystoreThatFailsAsksToTryAgainAndAGoneKeyToPairAgain() {
         for ((failing, said) in listOf(true to "try again", false to "then pair it again.")) {

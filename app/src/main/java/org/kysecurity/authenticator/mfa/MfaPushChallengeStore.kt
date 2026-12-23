@@ -54,6 +54,7 @@ object MfaPushChallengeParser {
             purpose = purpose,
             expiresAtEpochMs = expiresAt,
             pairingId = paired.id,
+            deviceId = paired.deviceId,
         )
     }
 
@@ -137,6 +138,8 @@ class MfaPushChallengeStore(context: Context) {
         .put("purpose", challenge.purpose)
         .put("expiresAtEpochMs", challenge.expiresAtEpochMs)
         .put("pairingId", challenge.pairingId)
+        .put("deviceId", challenge.deviceId)
+        .put("sealedToKey", challenge.sealedToKey)
         .toString()
 
     private fun decode(value: String): MfaChallenge {
@@ -151,6 +154,8 @@ class MfaPushChallengeStore(context: Context) {
             purpose = json.getString("purpose"),
             expiresAtEpochMs = json.getLong("expiresAtEpochMs"),
             pairingId = json.getString("pairingId"),
+            deviceId = json.optString("deviceId"),
+            sealedToKey = json.optString("sealedToKey").takeIf { it.isNotBlank() },
         )
     }
 }

@@ -10,6 +10,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,7 +36,7 @@ class SafeRepairingTest {
     }
 
     @After fun reset() {
-        store.accounts().forEach { DeviceSigningKey.deleteKey(it.keyId) }
+        (store.accounts().map { it.keyId } + store.pending().map { it.keyId }).forEach { DeviceSigningKey.deleteKey(it) }
         store.clear()
         PairingAttempt(store, PushStore(context)).cleanUp()
         context.getSharedPreferences("push", Context.MODE_PRIVATE).edit().clear().commit()
@@ -43,7 +44,7 @@ class SafeRepairingTest {
     }
 
     private fun pair(url: String, register: () -> Unit = {}) = PairingAttempt(store, PushStore(context)).run(
-        store.idFor(url), url, PushCredential(PushCredential.FCM, "token"), ByteArray(32) { 1 },
+        store.idFor(url), QrPairing(serverUrl = url, pinCode = "123456", userId = "u"), "Fixture", PushCredential(PushCredential.FCM, "token"), ByteArray(32) { 1 },
     ) { _, _ ->
         register()
         PairedAccount(url, "dev", "Fixture", userId = "u")
@@ -54,10 +55,36 @@ class SafeRepairingTest {
             .onEach { part -> assertNotNull(part) }
     }
 
-    @Test fun aFailedRePairKeepsEveryKeyAndCode() {
+    @Test fun anUnclearRePairKeepsEveryKeyAndCode() {
         val (a, b) = working("https://a.example") to working("https://b.example")
-        assertThrows(IOException::class.java) { pair("https://a.example") { throw IOException("timeout") } }
+        assertThrows(PairingUnclear::class.java) { pair("https://a.example") { throw IOException("timeout") } }
+        PairingAttempt(PairingStore(context), PushStore(context)).cleanUp() // the next start
         assertEquals(a, working("https://a.example"))
+        assertEquals(b, working("https://b.example"))
+        assertArrayEquals(codes, vault.readBytes())
+        val pending = PairingStore(context).pending().single()
+        assertNotNull(DeviceSigningKey.existingPublicKeyBase64(pending.keyId))
+        assertNotNull(PushStore(context).pendingFcmKeys(pending.id, pending.keyId))
+    }
+
+    @Test fun aCheckKeepsTheKeyTheServerHolds() {
+        val b = working("https://b.example")
+        for (newKeyHeld in listOf(false, true)) {
+            val a = working("https://a.example")
+            assertThrows(PairingUnclear::class.java) { pair("https://a.example") { throw IOException("timeout") } }
+            val pending = store.pending().single()
+            val new = DeviceSigningKey.existingPublicKeyBase64(pending.keyId)
+            val check = PairingCheck(store, PushStore(context))
+            var outcome: PairingCheck.Outcome? = null
+            check.run(check.questions(pending.id, pending.deviceId), { question, answer ->
+                answer(if (question.pending == newKeyHeld) KeyAnswer.HELD else KeyAnswer.NOT_HELD)
+            }) { outcome = it }
+            assertTrue(outcome is PairingCheck.Outcome.Confirmed)
+            val held = working("https://a.example")
+            assertEquals(if (newKeyHeld) new else a[1], held[1])
+            val gone = if (newKeyHeld) (a[0] as PairedAccount).keyId else pending.keyId
+            assertNull(DeviceSigningKey.existingPublicKeyBase64(gone))
+        }
         assertEquals(b, working("https://b.example"))
         assertArrayEquals(codes, vault.readBytes())
     }

@@ -17,7 +17,6 @@ import org.kysecurity.authenticator.R
 import org.kysecurity.authenticator.ThemeManager
 import org.kysecurity.authenticator.pairing.DeviceKeyGone
 import org.kysecurity.authenticator.pairing.DeviceSigningKey
-import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.parcelable
 import org.kysecurity.authenticator.security.VaultUnlockPrompt
@@ -120,18 +119,24 @@ class SignOnActivity : AppCompatActivity() {
         )
     }
 
-    /** The device key of the pairing on screen, ready to sign; null after failing the request. Never makes a key. */
-    private fun signatureFor(request: SignOnRequest.Proceed): Signature? {
-        // This screen may have been open while the phone was paired again: that replaced the device and its key.
+    /**
+     * Whether the pairing on screen is still this phone's; false after failing the request. Asked before
+     * each step, up to handing the token over: the phone can be paired again, also for someone else, at any time.
+     */
+    private fun stillPaired(request: SignOnRequest.Proceed): Boolean {
         val stored = runCatching { PairingStore(this).accounts().firstOrNull { it.id == request.paired.id } }.getOrElse {
             fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "${BuildConfig.BRAND_NAME} could not read its pairing; try again")
-            return null
+            return false
         }
-        if (stored?.keyId != request.paired.keyId || stored.deviceId != request.paired.deviceId) {
-            fail(AccountManager.ERROR_CODE_BAD_REQUEST, "This phone was paired again. Start the sign-in again.")
-            return null
-        }
-        return runCatching { DeviceSigningKey.initSignature(stored.keyId) }.getOrElse {
+        if (stored?.sameDevice(request.paired) == true) return true
+        fail(AccountManager.ERROR_CODE_BAD_REQUEST, "This phone was paired again. Start the sign-in again.")
+        return false
+    }
+
+    /** The device key of the pairing on screen, ready to sign; null after failing the request. Never makes a key. */
+    private fun signatureFor(request: SignOnRequest.Proceed): Signature? {
+        if (!stillPaired(request)) return null
+        return runCatching { DeviceSigningKey.initSignature(request.paired.keyId) }.getOrElse {
             fail(
                 AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
                 if (it is DeviceKeyGone) "The device key is gone. Unpair ${BuildConfig.BRAND_NAME}, then pair it again."
@@ -158,16 +163,16 @@ class SignOnActivity : AppCompatActivity() {
     }
 
     private fun signAndRedeem(request: SignOnRequest.Proceed, authed: Signature) {
-        val paired = request.paired
+        if (!stillPaired(request)) return
         val assertion = runCatching { assertion(request, authed) }.getOrElse {
             fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "Could not sign the sign-in request")
             return
         }
         Thread {
-            val result = TokenClient().redeem(paired.serverUrl, request.clientId, assertion)
+            val result = TokenClient().redeem(request.paired.serverUrl, request.clientId, assertion)
             runOnUiThread {
                 when (result) {
-                    is TokenResult.Success -> deliver(result, paired)
+                    is TokenResult.Success -> deliver(result, request)
                     is TokenResult.Failure -> {
                         fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, result.userMessage)
                     }
@@ -176,11 +181,11 @@ class SignOnActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun deliver(result: TokenResult.Success, paired: PairedAccount) {
-        if (delivered) return
+    private fun deliver(result: TokenResult.Success, request: SignOnRequest.Proceed) {
+        if (delivered || !stillPaired(request)) return
         // No expiry on purpose: with customTokens the system would cache this token per caller, and its jti is single-use.
         val bundle = Bundle().apply {
-            putString(AccountManager.KEY_ACCOUNT_NAME, KyIdentityAccount.name(paired))
+            putString(AccountManager.KEY_ACCOUNT_NAME, KyIdentityAccount.name(request.paired))
             putString(AccountManager.KEY_ACCOUNT_TYPE, KyIdentityAccount.TYPE)
             putString(AccountManager.KEY_AUTHTOKEN, result.idToken)
         }

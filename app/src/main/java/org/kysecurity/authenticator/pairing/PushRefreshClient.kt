@@ -7,10 +7,17 @@ import java.security.MessageDigest
 /** Tells KyIdentity where to push this device now, signed by the device key. */
 class PushRefreshClient {
     fun refresh(serverUrl: String, deviceId: String, push: PushCredential, issuedAtMs: Long, signature: String): Result<Unit> = runCatching {
-        val endpoint = PairingEndpoint.deviceUrl(serverUrl, deviceId, "push-token")
-        val response = ServerHttp.send(endpoint, "PUT", "application/json", requestJson(push, issuedAtMs, signature))
+        val response = send(serverUrl, deviceId, push, issuedAtMs, signature)
         check(response.ok) { response.error("Reconnecting sign-in requests failed") }
     }
+
+    /** The same request, asked for what its answer says about the key that signed it. */
+    fun ask(serverUrl: String, deviceId: String, push: PushCredential, issuedAtMs: Long, signature: String): KeyAnswer =
+        runCatching { KeyAnswer.of(send(serverUrl, deviceId, push, issuedAtMs, signature)) }.getOrDefault(KeyAnswer.UNKNOWN)
+
+    private fun send(serverUrl: String, deviceId: String, push: PushCredential, issuedAtMs: Long, signature: String) = ServerHttp.send(
+        PairingEndpoint.deviceUrl(serverUrl, deviceId, "push-token"), "PUT", "application/json", requestJson(push, issuedAtMs, signature),
+    )
 
     companion object {
         // Wire contract: must equal what KyIdentity verifies for a push-token refresh.

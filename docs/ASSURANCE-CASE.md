@@ -67,7 +67,7 @@ KyAuth open. Both are inside every boundary here. Server-side issues belong to
    | Pairing by QR/token (`PairingClient`, `PairingProof`) | No: it enrols the key. Request and reply carry an HMAC under a key derived from the token (not its stored hash) over the exact bytes and origin; the token is never sent | Block the pairing. Never the token, an altered request or a forged reply |
    | Pairing by PIN (`PairingClient`) | No | Its own key enrolled, or the PIN spent; forged reply fields. Trust on first use |
    | MFA response (`MfaResponseClient`) | Yes: origin, user, device, challenge, purpose, expiry, decision, digits | Block or delay an answer, show a false result. Never an approval |
-   | Push refresh (`PushRefreshClient`) | Yes: origin, device, time, transport, token hash, keys | Stop pushes. The UnifiedPush endpoint and keys it carries |
+   | Push refresh (`PushRefreshClient`) | Yes: origin, device, time, transport, token hash, keys | Stop pushes. The UnifiedPush endpoint and keys it carries. While a pairing is unconfirmed (`PairingCheck`), a forged answer can make KyAuth keep the wrong key, so the phone must be paired again: accepted, as for any front end that ends TLS with a certificate the phone trusts. Never an approval |
    | Device revoke (`DeviceRevokeClient`) | Yes: origin, device, time | Block the revoke, report a false result |
    | Sign-on (`TokenClient`) | Yes: RFC 7523 assertion, 120 s, single-use `jti` | An ID token it cannot use: it names the consumer's proof key (`cnf`), which KyPost-Server requires proof of |
 
@@ -80,7 +80,11 @@ KyAuth open. Both are inside every boundary here. Server-side issues belong to
    accepted only by the pairing it names, and only while that pairing has no keys
    (`PushStore.acceptsPlaintextFcm`). A request must name this device and account, and must expire
    within 10 minutes (`MfaPushChallengeStore.MAX_EXPIRES_AFTER_MS`). An answer goes only to the
-   paired server; a `serverUrl` in the push is ignored.
+   paired server; a `serverUrl` in the push is ignored. While a registration's answer is missing,
+   KyAuth learns its device ID from a message only if that message opened with that attempt's own
+   push keys, which only its server received, and names the account from the code
+   (`PushStore.pendingFcmKeys`; the UnifiedPush instance's keys there). The ID grants nothing: the
+   server must still accept the pending device key.
 3. **Other apps → KyAuth.** `signon/TrustedConsumers.kt` pins each caller by package and
    signing-certificate SHA-256. Every certificate in the caller's signing history must be pinned
    (`containsAll`), and a package with multiple signers is refused. `SignOnActivity` is exported,

@@ -172,7 +172,7 @@ class VaultTabTest {
     private fun challenge(expiresInMs: Long, purpose: String = "login") = MfaChallenge(
         challengeId = "c1", matchDigits = "42", decoyDigits = listOf("17"),
         serverUrl = "https://example.test", username = "fixture-user", purpose = purpose,
-        expiresAtEpochMs = System.currentTimeMillis() + expiresInMs, pairingId = PairedAccount.LEGACY_ID,
+        expiresAtEpochMs = System.currentTimeMillis() + expiresInMs, pairingId = PairedAccount.LEGACY_ID, deviceId = "fixture-device",
     )
 
     @Test fun stepUpRequestShowsSensitiveActionTitle() {

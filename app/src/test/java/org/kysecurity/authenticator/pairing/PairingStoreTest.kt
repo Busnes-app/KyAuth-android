@@ -1,6 +1,7 @@
 package org.kysecurity.authenticator.pairing
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -103,5 +104,15 @@ class PairingStoreTest {
         assertEquals(emptyList<PairedAccount>(), held.accounts())
         assertEquals(emptyList<PairedAccount>(), PairingStore { prefs }.accounts())
         assertNotEquals(oldIdentifier, held.deviceIdentifier(first.serverUrl))
+    }
+
+    @Test
+    fun onlyTheSameServerUserDeviceAndKeyAreTheSameDevice() {
+        val paired = PairedAccount("https://id.example", "d", "Pixel", username = "alice", userId = "u", canSignOn = true, repairedKeyId = "k")
+        assertTrue(paired.sameDevice(paired.copy(serverUrl = "https://ID.example:443/", username = "renamed", canSignOn = false)))
+        for (other in listOf(
+            paired.copy(serverUrl = "https://other.example"), paired.copy(userId = "v"), paired.copy(userId = null),
+            paired.copy(deviceId = "d2"), paired.copy(repairedKeyId = null), paired.copy(id = "p2"),
+        )) assertFalse(other.toString(), paired.sameDevice(other))
     }
 }

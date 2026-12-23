@@ -26,6 +26,10 @@ object ServerHttp {
         /** The header's value if it was sent exactly once, else null. */
         fun singleHeader(name: String): String? = headers[name.lowercase()]?.singleOrNull()
 
+        /** The JSON body's `error`, or null: an answer without one isn't KyIdentity's refusal. */
+        val errorCode: String?
+            get() = runCatching { JSONObject(body).opt("error") as? String }.getOrNull()?.takeIf { it.isNotBlank() }
+
         /** KyIdentity's `error_description` or `error`, else [fallback] with the status. */
         fun error(fallback: String): String {
             val json = runCatching { JSONObject(body) }.getOrNull()
