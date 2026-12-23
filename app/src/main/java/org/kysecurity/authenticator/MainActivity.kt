@@ -1618,7 +1618,7 @@ class MainActivity : AppCompatActivity() {
         }
         val unauthorized = "Unable to authorize this request. Use your fingerprint or re-pair ${BuildConfig.BRAND_NAME}."
         val sig = runCatching { DeviceSigningKey.initSignature(account.keyId) }.getOrElse {
-            Toast.makeText(this, unauthorized, Toast.LENGTH_LONG).show()
+            toast("Unable to use the device key. Unpair ${BuildConfig.BRAND_NAME}, then pair it again.")
             return
         }
         VaultUnlockPrompt.showForSignature(
@@ -2435,13 +2435,13 @@ class MainActivity : AppCompatActivity() {
 
     /** One prompt signs the revoke. Only KyIdentity refusing to drop a required factor keeps the pairing. */
     private fun unpairIdentity(account: PairedAccount) {
-        // Every step that reads, creates or deletes the device key holds the pairing guard. The steps
+        // Every step that reads or deletes the device key holds the pairing guard. The steps
         // run on the UI thread, where pairings are claimed, so none can start between release and cleanup.
         if (!pairingInProgress.compareAndSet(false, true)) return toast(ACCOUNT_BUSY)
         val issuedAt = System.currentTimeMillis()
         val message = runCatching { DeviceRevokeClient.message(account.serverUrl, account.deviceId, issuedAt) }.getOrNull()
         val signature = message?.let { runCatching { DeviceSigningKey.initSignature(account.keyId) }.getOrNull() }
-        // Read after initSignature, which creates a missing key. A re-pair can keep the device id, so the key names this pairing.
+        // A re-pair can keep the device id, so the key names this pairing.
         val key = DeviceSigningKey.existingPublicKeyBase64(account.keyId)
         pairingInProgress.set(false)
         if (message == null || signature == null) return finishUnpair(DeviceRevokeClient.Outcome.FAILED, account, key)

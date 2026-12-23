@@ -31,7 +31,7 @@ object DeviceSigningKey : DeviceKeys {
     private const val TAG = "DeviceSigningKey"
     private const val ANDROID_KEY_STORE = "AndroidKeyStore"
     // Storage contract: the alias paired devices already hold. Renaming it makes the lookup miss,
-    // silently generates a fresh key the server never saw, and every push signature then fails.
+    // and the phone must then be paired again.
     private const val LEGACY_ALIAS = "kysignon-device-signing-v1"
 
     /** One key per pairing, named by [PairedAccount.keyId]; the pairing from before KyAuth held several keeps the frozen alias. */
@@ -45,22 +45,17 @@ object DeviceSigningKey : DeviceKeys {
         testKeyPair = keyPair
     }
 
-    fun publicKeyBase64(keyId: String): String {
-        testKeyPair?.let {
-            return Base64.getEncoder().encodeToString(it.public.encoded)
-        }
-        val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
-        val publicKey = keyStore.getCertificate(alias(keyId))?.publicKey ?: generate(alias(keyId)).public
-        return Base64.getEncoder().encodeToString(publicKey.encoded)
-    }
-
-    /** The current key's public half, or null when there is none. Unlike [publicKeyBase64], never creates a key. */
+    /** The current key's public half, or null when there is none. */
     fun existingPublicKeyBase64(keyId: String): String? = runCatching {
         val publicKey = testKeyPair?.public
             ?: KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }.getCertificate(alias(keyId))?.publicKey
         publicKey?.let { Base64.getEncoder().encodeToString(it.encoded) }
     }.getOrNull()
 
+    /**
+     * Prepares to sign with the key [regenerate] made when this phone was paired. Throws when it is
+     * gone: the server knows only that key, so a new one could sign nothing until the phone is paired again.
+     */
     fun initSignature(keyId: String): Signature {
         val signature = Signature.getInstance("SHA256withECDSA")
         testKeyPair?.let {
@@ -69,7 +64,7 @@ object DeviceSigningKey : DeviceKeys {
         }
         val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
         val privateKey = keyStore.getKey(alias(keyId), null) as? PrivateKey
-            ?: generate(alias(keyId)).private
+            ?: error("The device key is missing. Pair this phone again.")
         signature.initSign(privateKey)
         return signature
     }
