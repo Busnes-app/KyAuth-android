@@ -111,7 +111,8 @@ class PairingCheck(
     private fun confirm(question: Question, addressTaken: Boolean): Outcome {
         val account = question.account
         if (!addressTaken) {
-            if (question.pending) push.stagedUnacknowledged(account.id, account.keyId) else push.markRefreshPending(account.id)
+            // Neither returns unless it is stored: what follows drops the only other sign of it.
+            if (question.pending) push.stagedUnacknowledged(account.id, account.keyId) else check(push.markRefreshPending(account.id))
         }
         if (question.pending) {
             store.save(account) { it.deviceId == account.deviceId }

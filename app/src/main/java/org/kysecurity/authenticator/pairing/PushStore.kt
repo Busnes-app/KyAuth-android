@@ -82,17 +82,20 @@ class PushStore internal constructor(
         offered
     }
 
-    /** Makes staged push state current once its pairing is saved. Runs at every start too, so a death after the save loses no push. */
+    /**
+     * Makes staged push state current once its pairing is saved, in one write: if that fails, the next
+     * start still finds the slot. Runs at every start too, so a death after the save loses no push.
+     */
     fun adoptStaged(): Unit = synchronized(LOCK) {
         val staged = slots()
         if (staged.isEmpty()) return
         for (paired in pairings.accounts()) {
             val id = paired.id
             val slot = slot(id, paired.keyId).takeIf { it in staged } ?: continue
-            preferences.edit().putString("$id/fcm_keys", preferences.getString("$slot/fcm_keys", null)).commit()
-            preferences.credential("$slot/offered")?.let { markRegistered(id, it) }
-            if (preferences.getBoolean("$slot/unacknowledged", false)) markRefreshPending(id)
-            discard(slot)
+            val edit = preferences.edit().putString("$id/fcm_keys", preferences.getString("$slot/fcm_keys", null))
+            preferences.credential("$slot/offered")?.let { edit.putRegistered(id, it, openKeys("$slot/fcm_keys")) }
+            if (preferences.getBoolean("$slot/unacknowledged", false)) edit.putBoolean("$id/refresh_pending", true)
+            edit.removeAll("$slot/").commit()
         }
     }
 
@@ -133,7 +136,11 @@ class PushStore internal constructor(
         preferences.all.keys.filter { "/next/" in it }.map { it.substringBeforeLast('/') }.toSet()
 
     private fun discard(slot: String) {
-        preferences.edit().apply { preferences.all.keys.filter { it.startsWith("$slot/") }.forEach { remove(it) } }.commit()
+        preferences.edit().removeAll("$slot/").commit()
+    }
+
+    private fun SharedPreferences.Editor.removeAll(prefix: String) = apply {
+        preferences.all.keys.filter { it.startsWith(prefix) }.forEach { remove(it) }
     }
 
     /** Keys for an FCM refresh. A pairing that has none gets them now, so the refresh upgrades it to sealed pushes. */
@@ -149,27 +156,24 @@ class PushStore internal constructor(
     /** Records a new FCM token; true when KyIdentity holds a stale one for any of [pairingIds]. */
     fun fcmTokenChanged(token: PushCredential, pairingIds: List<String>): Boolean = synchronized(LOCK) {
         require(token.transport == FCM) { "Not an FCM token" }
-        preferences.edit().putCredential("fcm", token.withKeys(null)).commit()
-        markStale(pairingIds.filter { transport == FCM })
+        val stale = pairingIds.filter { transport == FCM && token.withKeys(fcmKeys(it)) != registered(it) }
+        preferences.edit().putCredential("fcm", token.withKeys(null)).putStale(stale).commit()
+        stale.isNotEmpty()
     }
 
     /** Records [id]'s new UnifiedPush endpoint; true when [paired] and KyIdentity holds a stale one. */
     fun endpointChanged(id: String, paired: Boolean, endpoint: PushCredential): Boolean = synchronized(LOCK) {
         require(endpoint.transport == UNIFIED_PUSH) { "Not a UnifiedPush endpoint" }
-        preferences.edit().putCredential("$id/up", endpoint).remove("$id/broken").commit()
-        markStale(listOf(id).filter { paired && transport == UNIFIED_PUSH })
+        val stale = listOf(id).filter { paired && transport == UNIFIED_PUSH && endpoint != registered(it) }
+        preferences.edit().putCredential("$id/up", endpoint).remove("$id/broken").putStale(stale).commit()
+        stale.isNotEmpty()
     }
 
-    private fun markStale(ids: List<String>): Boolean {
-        val stale = ids.filter { latest(it, transport) != registered(it) }
-        stale.forEach(::markRefreshPending)
-        return stale.isNotEmpty()
-    }
+    /** In the same write as the new address: a death must not keep only that. */
+    private fun SharedPreferences.Editor.putStale(ids: List<String>) = apply { ids.forEach { putBoolean("$it/refresh_pending", true) } }
 
-    /** Written before this returns: what follows may be the pairing's save, and a death must not keep only that. */
-    fun markRefreshPending(id: String) {
-        preferences.edit().putBoolean("$id/refresh_pending", true).commit()
-    }
+    /** False when it could not be stored: then drop nothing that only this would replace. */
+    fun markRefreshPending(id: String): Boolean = preferences.edit().putBoolean("$id/refresh_pending", true).commit()
 
     /** UnifiedPush stopped for [id]'s instance: its endpoint is no longer trusted until a new one arrives. */
     fun markBroken(id: String, reason: String) = preferences.edit().putString("$id/broken", reason).apply()
@@ -179,16 +183,20 @@ class PushStore internal constructor(
      * transport's latest: a rotation or transport switch that landed mid-request stays pending.
      */
     fun markRegistered(id: String, credential: PushCredential): Unit = synchronized(LOCK) {
-        val edit = preferences.edit().putCredential("$id/registered", credential)
+        preferences.edit().putRegistered(id, credential, fcmKeys(id)).commit()
+    }
+
+    /** [keys]: the FCM push keys [id] has once this is written. */
+    private fun SharedPreferences.Editor.putRegistered(id: String, credential: PushCredential, keys: PushKeys?) = apply {
+        putCredential("$id/registered", credential)
         // An FCM token can come from getToken() at pairing with no onNewToken, so the first one
         // acknowledged seeds it. A UnifiedPush endpoint only ever comes from onNewEndpoint: an
         // acknowledgement must never restore one that forgetUnifiedPush retired.
-        if (credential.transport == FCM && preferences.credential("fcm") == null) {
-            edit.putCredential("fcm", credential.withKeys(null))
-        }
-        edit.commit()
+        val token = preferences.credential("fcm")
+            ?: credential.takeIf { it.transport == FCM }?.withKeys(null)?.also { putCredential("fcm", it) }
         // No usable credential for the selected transport (a switch awaiting its endpoint) stays pending too.
-        preferences.edit().putBoolean("$id/refresh_pending", latest(id, transport) != credential).commit()
+        val latest = if (transport == UNIFIED_PUSH) unifiedPushCredential(id) else token?.withKeys(keys)
+        putBoolean("$id/refresh_pending", latest != credential)
     }
 
     /**
@@ -210,7 +218,7 @@ class PushStore internal constructor(
 
     /** Deletes every piece of [id]'s state, its FCM keys included. */
     fun forget(id: String): Unit = synchronized(LOCK) {
-        preferences.edit().apply { preferences.all.keys.filter { it.startsWith("$id/") }.forEach { remove(it) } }.commit()
+        preferences.edit().removeAll("$id/").commit()
     }
 
     fun forgetRegistration(id: String) = preferences.edit()

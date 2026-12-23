@@ -9,8 +9,11 @@ import android.content.SharedPreferences
 internal class InMemoryPrefs(private val data: LinkedHashMap<String, Any?> = LinkedHashMap()) : SharedPreferences {
     private var file = LinkedHashMap(data)
 
-    /** Runs after every successful commit. */
+    /** Runs after every commit, also a failed one. */
     var onCommit: () -> Unit = {}
+
+    /** Whether the commit about to happen reaches the file. */
+    var reachesFile: () -> Boolean = { true }
 
     /** Commits left that report a failed write; as on Android, their changes still show in memory. */
     var failingCommits = 0
@@ -43,10 +46,10 @@ internal class InMemoryPrefs(private val data: LinkedHashMap<String, Any?> = Lin
         override fun clear() = apply { clear = true; updates.clear(); removals.clear() }
         override fun commit(): Boolean {
             apply()
-            if (failingCommits > 0) return false.also { failingCommits-- }
-            file = LinkedHashMap(data)
+            val written = if (failingCommits > 0) false.also { failingCommits-- } else reachesFile()
+            if (written) file = LinkedHashMap(data) // all of it, with what an earlier failed commit left out
             onCommit()
-            return true
+            return written
         }
         override fun apply() {
             if (clear) data.clear()

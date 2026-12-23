@@ -541,11 +541,13 @@ class MainActivity : AppCompatActivity() {
                             val result = runCatching {
                                 val credential = if (transport == PushCredential.UNIFIED_PUSH) checkNotNull(unifiedPush) else ChannelPush.fcmCredential()
                                     .getOrElse { throw IllegalStateException(branded(R.string.fcm_unavailable, it.message ?: it.javaClass.simpleName), it) }
+                                // Before the attempt's own checked writes, which then keep it too: a lost one would list this phone twice.
+                                val deviceIdentifier = store.deviceIdentifier(pairing.serverUrl)
                                 PairingAttempt(store, pushStore).run(id, pairing, android.os.Build.MODEL, credential, AttestationChallenge.forPairing(pairing), others) { key, push ->
                                     PairingClient().register(
                                         pairing = pairing,
                                         deviceName = android.os.Build.MODEL,
-                                        deviceIdentifier = store.deviceIdentifier(pairing.serverUrl),
+                                        deviceIdentifier = deviceIdentifier,
                                         push = push,
                                         publicKeyBase64 = key.publicKeyBase64,
                                         attestationChain = key.attestationChain,
@@ -2035,11 +2037,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun selectFirebase() {
         val push = PushStore(this)
+        val ids = pairingIds()
+        // Stored first: once an instance is gone, only this says that its pairing must reconnect.
+        if (!ids.filter { push.registered(it)?.transport != PushCredential.FCM }.all(push::markRefreshPending)) {
+            return toast("This phone could not save the change. Try again.")
+        }
         push.transport = PushCredential.FCM
-        pairingIds().forEach {
+        ids.forEach {
             UnifiedPushRegistrar.unregister(this, it)
             push.forgetUnifiedPush(it) // the connector reports no onUnregistered for an explicit unregister
-            if (push.registered(it)?.transport != PushCredential.FCM) push.markRefreshPending(it)
         }
         renderContent()
     }
