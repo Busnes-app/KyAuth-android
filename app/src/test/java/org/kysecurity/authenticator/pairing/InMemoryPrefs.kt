@@ -2,12 +2,20 @@ package org.kysecurity.authenticator.pairing
 
 import android.content.SharedPreferences
 
-/** SharedPreferences without a file. [copy] is what a new process would read back after this one died. */
+/**
+ * SharedPreferences without a file. [copy] is what a new process reads back if this one dies now:
+ * everything up to the last successful commit. `apply` writes later, so on its own it may be lost.
+ */
 internal class InMemoryPrefs(private val data: LinkedHashMap<String, Any?> = LinkedHashMap()) : SharedPreferences {
+    private var file = LinkedHashMap(data)
+
+    /** Runs after every successful commit. */
+    var onCommit: () -> Unit = {}
+
     /** Commits left that report a failed write; as on Android, their changes still show in memory. */
     var failingCommits = 0
 
-    fun copy() = InMemoryPrefs(LinkedHashMap(data))
+    fun copy() = InMemoryPrefs(LinkedHashMap(file))
 
     override fun getAll(): MutableMap<String, *> = LinkedHashMap(data)
     override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
@@ -33,7 +41,13 @@ internal class InMemoryPrefs(private val data: LinkedHashMap<String, Any?> = Lin
         override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) updates[key] = value }
         override fun remove(key: String?) = apply { if (key != null) { removals.add(key); updates.remove(key) } }
         override fun clear() = apply { clear = true; updates.clear(); removals.clear() }
-        override fun commit(): Boolean { apply(); return (failingCommits == 0).also { if (!it) failingCommits-- } }
+        override fun commit(): Boolean {
+            apply()
+            if (failingCommits > 0) return false.also { failingCommits-- }
+            file = LinkedHashMap(data)
+            onCommit()
+            return true
+        }
         override fun apply() {
             if (clear) data.clear()
             removals.forEach { data.remove(it) }

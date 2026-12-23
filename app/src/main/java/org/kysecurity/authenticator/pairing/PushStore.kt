@@ -91,9 +91,17 @@ class PushStore internal constructor(
             val slot = slot(id, paired.keyId).takeIf { it in staged } ?: continue
             preferences.edit().putString("$id/fcm_keys", preferences.getString("$slot/fcm_keys", null)).commit()
             preferences.credential("$slot/offered")?.let { markRegistered(id, it) }
+            if (preferences.getBoolean("$slot/unacknowledged", false)) markRefreshPending(id)
             discard(slot)
         }
     }
+
+    /**
+     * The server holds the pending key [keyId] but didn't say which address it has for it, so [id] must
+     * reconnect once that key is its own. Call before saving it: a death in between must not lose this.
+     */
+    fun stagedUnacknowledged(id: String, keyId: String) =
+        check(preferences.edit().putBoolean("${slot(id, keyId)}/unacknowledged", true).commit()) { "The pairing could not be saved on this phone." }
 
     /** Drops the push state of pairings that were neither saved nor left pending. Not for use during a pairing. */
     fun discardStaged(): Unit = synchronized(LOCK) {
@@ -158,7 +166,10 @@ class PushStore internal constructor(
         return stale.isNotEmpty()
     }
 
-    fun markRefreshPending(id: String) = preferences.edit().putBoolean("$id/refresh_pending", true).apply()
+    /** Written before this returns: what follows may be the pairing's save, and a death must not keep only that. */
+    fun markRefreshPending(id: String) {
+        preferences.edit().putBoolean("$id/refresh_pending", true).commit()
+    }
 
     /** UnifiedPush stopped for [id]'s instance: its endpoint is no longer trusted until a new one arrives. */
     fun markBroken(id: String, reason: String) = preferences.edit().putString("$id/broken", reason).apply()

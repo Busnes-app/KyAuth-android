@@ -11,7 +11,7 @@ data class MfaChallenge(
     /** The pairing the request came to; only its device key answers it. */
     val pairingId: String,
     /** The device it names there; a pairing may have a pending one for another account beside it. */
-    val deviceId: String = "",
+    val deviceId: String,
     /** The device key registered with the push keys this was sealed to, or null when the push keys don't tell. */
     val sealedToKey: String? = null,
 ) {
@@ -19,6 +19,8 @@ data class MfaChallenge(
         require(challengeId.isNotBlank()) { "Challenge ID is required" }
         require(pairingId.isNotBlank()) { "Pairing ID is required" }
         require(serverUrl.isNotBlank()) { "Server URL is required" }
+        // One an older version stored names no device, so nobody can tell whose it is: it is dropped when read.
+        require(deviceId.isNotBlank()) { "Device ID is required" }
     }
 
     /**

@@ -3,6 +3,7 @@ package org.kysecurity.authenticator.mfa
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PendingPairing
@@ -71,11 +72,9 @@ class IncomingPushTest {
         assertNull(IncomingPush.answering(request("d-789", "p2"), listOf(account), listOf(pending)))
     }
 
+    /** An older version stored requests without a device ID; reading one fails, which drops it. */
     @Test
-    fun aRequestAnOlderVersionStoredGoesOnlyToItsStoredPairing() {
-        val other = account.copy(id = "p2", deviceId = "d-2")
-        assertEquals(account, IncomingPush.answering(request(""), listOf(other, account), listOf(pending)))
-        assertNull(IncomingPush.answering(request(""), listOf(other), listOf(pending)))
-        assertNull(IncomingPush.answering(request(""), emptyList(), listOf(pending)))
+    fun aRequestThatNamesNoDeviceCannotExist() {
+        for (none in listOf("", " ")) assertThrows(IllegalArgumentException::class.java) { request(none) }
     }
 }

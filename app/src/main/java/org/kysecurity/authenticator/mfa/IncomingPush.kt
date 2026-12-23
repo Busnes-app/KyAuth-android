@@ -71,13 +71,10 @@ object IncomingPush {
 
     /**
      * The pairing that may answer [challenge], or null: the stored or pending one that is exactly the
-     * device it names. A request an older version stored names none and is for the stored pairing it came to.
+     * device it names.
      */
-    internal fun answering(challenge: MfaChallenge, stored: List<PairedAccount>, pending: List<PendingPairing>): PairedAccount? {
-        val there = stored.filter { it.id == challenge.pairingId }
-        if (challenge.deviceId.isBlank()) return there.singleOrNull()
-        return (there + pending.filter { it.id == challenge.pairingId }.mapNotNull { it.paired() }).firstOrNull { it.deviceId == challenge.deviceId }
-    }
+    internal fun answering(challenge: MfaChallenge, stored: List<PairedAccount>, pending: List<PendingPairing>): PairedAccount? =
+        (stored + pending.mapNotNull { it.paired() }).firstOrNull { it.id == challenge.pairingId && it.deviceId == challenge.deviceId }
 
     /** The newest of [pending] for the account that [fields] name, with the device ID they name; else null. */
     internal fun pendingDevice(fields: Map<String, String>, pending: List<PendingPairing>): PairedAccount? {

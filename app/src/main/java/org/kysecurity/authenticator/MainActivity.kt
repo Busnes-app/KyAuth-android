@@ -1611,7 +1611,7 @@ class MainActivity : AppCompatActivity() {
                 // A request to a device this phone no longer is can't be answered.
                 if (outcome is PairingCheck.Outcome.Confirmed || (outcome is PairingCheck.Outcome.NotPaired && !outcome.kept)) {
                     val requests = MfaPushChallengeStore(this)
-                    requests.load(asked.id)?.let { if (answering(it)?.deviceId != it.deviceId) requests.clear(asked.id, it.challengeId) }
+                    requests.load(asked.id)?.let { if (answering(it) == null) requests.clear(asked.id, it.challengeId) }
                 }
                 pendingChallenge = storedChallenge()
                 if (outcome is PairingCheck.Outcome.Confirmed) {
@@ -2754,7 +2754,7 @@ class MainActivity : AppCompatActivity() {
     /** Whether [challenge] is still stored and [account], with this key, is still the pairing it came to. */
     private fun mayAnswer(challenge: MfaChallenge, account: PairedAccount): Boolean =
         MfaPushChallengeStore(this).load(account.id)?.challengeId == challenge.challengeId &&
-            answering(challenge)?.let { it.deviceId == account.deviceId && it.keyId == account.keyId } == true
+            answering(challenge)?.sameDevice(account) == true
 
     /** `host[:port]` of [account]'s server, as the request card shows it. */
     private fun serverName(account: PairedAccount) = serverName(account.serverUrl)

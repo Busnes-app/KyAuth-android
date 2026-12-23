@@ -110,6 +110,9 @@ class PairingCheck(
 
     private fun confirm(question: Question, addressTaken: Boolean): Outcome {
         val account = question.account
+        if (!addressTaken) {
+            if (question.pending) push.stagedUnacknowledged(account.id, account.keyId) else push.markRefreshPending(account.id)
+        }
         if (question.pending) {
             store.save(account) { it.deviceId == account.deviceId }
         } else {
@@ -118,7 +121,7 @@ class PairingCheck(
         // Saved; the next start repeats what does not finish here.
         runCatching {
             cleanUp()
-            if (addressTaken) question.credential?.let { push.markRegistered(account.id, it) } else push.markRefreshPending(account.id)
+            if (addressTaken) question.credential?.let { push.markRegistered(account.id, it) }
         }
         return Outcome.Confirmed(account)
     }

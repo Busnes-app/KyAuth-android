@@ -29,6 +29,10 @@ data class PairedAccount(
 
     fun sameServer(other: PairedAccount) = MfaMessage.origin(serverUrl) == MfaMessage.origin(other.serverUrl)
 
+    /** Nothing was paired again in between: the same server, user, device and key. */
+    fun sameDevice(other: PairedAccount) =
+        id == other.id && sameServer(other) && userId == other.userId && deviceId == other.deviceId && keyId == other.keyId
+
     companion object {
         /** The pairing made before KyAuth held several: it keeps the frozen device key alias. */
         const val LEGACY_ID = "default"
