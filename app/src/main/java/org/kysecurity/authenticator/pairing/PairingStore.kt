@@ -35,6 +35,9 @@ data class PairedAccount(
     }
 }
 
+/** Someone whose pairing a new one on the same server ends. [username] is null for an unconfirmed one: its code may carry any name. */
+data class OtherPerson(val userId: String?, val username: String?)
+
 /** KyIdentity pairings, at most one per server origin (prefs `pairing_store`, key `pairings`). */
 class PairingStore internal constructor(private val prefsProvider: () -> SharedPreferences) {
     constructor(context: Context) : this(provider(context))
@@ -64,20 +67,23 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
     /** The first pairing. KyAuth pairs with one server at a time until the server list lands. */
     fun account(): PairedAccount? = accounts().firstOrNull()
 
-    /** The id a pairing with [serverUrl] uses: its server's existing pairing's, so a re-pair replaces it. */
+    /** The id a pairing with [serverUrl] uses: its server's existing or pending pairing's, so a re-pair replaces it. */
     fun idFor(serverUrl: String): String = synchronized(LOCK) {
         val origin = MfaMessage.origin(serverUrl)
-        accounts().firstOrNull { MfaMessage.origin(it.serverUrl) == origin }?.id ?: newId()
+        accounts().firstOrNull { MfaMessage.origin(it.serverUrl) == origin }?.id
+            ?: pending().firstOrNull { MfaMessage.origin(it.serverUrl) == origin }?.id
+            ?: newId()
     }
 
     /**
      * The id the next pairing with a new server takes, stable until it is saved: its UnifiedPush
-     * instance is registered before the QR is scanned. `default` while no pairing holds it, so a
+     * instance is registered before the QR is scanned. `default` while no pairing, stored or pending, holds it, so a
      * phone with one pairing keeps the frozen key alias and the connector's first instance.
      */
     fun newId(): String = synchronized(LOCK) {
-        if (accounts().none { it.id == PairedAccount.LEGACY_ID }) return PairedAccount.LEGACY_ID
-        preferences.getString(NEXT_ID, null) ?: UUID.randomUUID().toString().also {
+        val held = accounts().map { it.id } + pending().map { it.id }
+        if (PairedAccount.LEGACY_ID !in held) return PairedAccount.LEGACY_ID
+        preferences.getString(NEXT_ID, null)?.takeIf { it !in held } ?: UUID.randomUUID().toString().also {
             preferences.edit().putString(NEXT_ID, it).commit()
         }
     }
@@ -103,83 +109,122 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
     private fun staged() = JSONObject(preferences.getString(STAGED, null) ?: "{}")
 
     /**
-     * Saves [account], replacing any pairing with its id or server. One commit makes its key live and
-     * the replaced pairing's unused. Throws, with the old pairing still stored, when that commit fails.
+     * Saves [account], replacing any pairing with its id or server, and its pending ones that
+     * [settled] names: all of them once the server answered a registration. One commit makes its key
+     * live and the replaced ones unused. Throws, with everything as it was, when that commit fails.
      */
-    fun save(account: PairedAccount): Unit = synchronized(LOCK) {
-        val before = accounts()
-        val after = replacing(before, account)
-        val previous = listOf(PAIRINGS, UNUSED_KEYS, NEXT_ID, UNCONFIRMED).associateWith { preferences.getString(it, null) }
-        val live = after.map { it.keyId }
+    fun save(account: PairedAccount, settled: (PendingPairing) -> Boolean = { true }): Unit = synchronized(LOCK) {
+        val (dropped, kept) = pending().partition { it.id == account.id && (it.keyId == account.keyId || settled(it)) }
+        store(replacing(accounts(), account), kept, dropped.map { it.keyId }, takenId = account.id)
+    }
+
+    /** Pairings whose outcome is unknown, newest first. */
+    fun pending(): List<PendingPairing> = synchronized(LOCK) {
+        migrate()
+        PendingPairing.decode(preferences.getString(PENDING, null))
+    }
+
+    /**
+     * The people other than [userId] who approve sign-ins at [serverUrl] with this phone, or may with a
+     * [pending] pairing. A stored pairing that doesn't know its user counts as another person's.
+     */
+    fun others(serverUrl: String, userId: String, pending: Boolean = true): List<OtherPerson> = synchronized(LOCK) {
+        val origin = MfaMessage.origin(serverUrl)
+        val stored = accounts().filter { MfaMessage.origin(it.serverUrl) == origin }.map { OtherPerson(it.userId, it.username) }
+        val waiting = if (pending) pending().filter { MfaMessage.origin(it.serverUrl) == origin }.map { OtherPerson(it.userId, null) } else emptyList()
+        (stored + waiting).filter { it.userId != userId }.distinctBy { it.userId }
+    }
+
+    fun pending(id: String): List<PendingPairing> = pending().filter { it.id == id }
+
+    /**
+     * Records, before the server is asked, that it may hold [attempt]'s key from now on. Its device ID
+     * is known when this phone has one for the same user there: KyIdentity keeps it when that user pairs
+     * again, and gives another user a new one. Throws, with nothing changed, when it could not be stored.
+     */
+    fun addPending(attempt: PendingPairing): Unit = synchronized(LOCK) {
+        val pending = pending()
+        val deviceId = accounts().firstOrNull { it.id == attempt.id && it.userId == attempt.userId }?.deviceId
+            ?: pending.firstOrNull { it.id == attempt.id && it.userId == attempt.userId }?.deviceId
+        store(accounts(), listOf(attempt.copy(deviceId = deviceId)) + pending, emptyList(), takenId = attempt.id)
+    }
+
+    /** Ends the pending pairings with [keyIds]; [deleteUnusedKeys] deletes their keys. Throws, with nothing changed, when that could not be stored. */
+    fun dropPending(keyIds: Collection<String>): Unit = synchronized(LOCK) {
+        store(accounts(), pending().filterNot { it.keyId in keyIds }, keyIds)
+    }
+
+    /**
+     * [userId]'s device ID at pairing [id]'s server, as a message sealed to a pending pairing's push keys
+     * names it. It replaces the stored pairing's: the server gives a new one if it had removed the device.
+     */
+    fun learnDeviceId(id: String, userId: String, deviceId: String): Unit = synchronized(LOCK) {
+        store(accounts(), pending().map { if (it.id == id && it.userId == userId) it.copy(deviceId = deviceId) else it }, emptyList())
+    }
+
+    /** One commit for [paired], [pending] and the keys neither uses any more, or an exception with everything as it was. */
+    private fun store(paired: List<PairedAccount>, pending: List<PendingPairing>, unused: Collection<String>, takenId: String? = null) {
+        val previous = listOf(PAIRINGS, PENDING, UNUSED_KEYS, NEXT_ID).associateWith { preferences.getString(it, null) }
+        val live = paired.map { it.keyId } + pending.map { it.keyId }
         val edit = preferences.edit()
-            .putString(PAIRINGS, encode(after))
-            .putString(UNUSED_KEYS, JSONArray((unusedKeys() + before.map { it.keyId }).distinct() - live.toSet()).toString())
-            .putString(UNCONFIRMED, JSONArray(strings(UNCONFIRMED) - account.id).toString())
-        if (previous[NEXT_ID] == account.id) edit.remove(NEXT_ID)
+            .putString(PAIRINGS, encode(paired))
+            .putString(PENDING, PendingPairing.encode(pending))
+            .putString(UNUSED_KEYS, JSONArray((unusedKeys() + accounts().map { it.keyId } + unused).distinct() - live.toSet()).toString())
+        if (takenId != null && previous[NEXT_ID] == takenId) edit.remove(NEXT_ID)
         if (!edit.commit()) {
-            // A failed commit still changed the prefs in memory; the file has the old pairing.
+            // A failed commit still changed the prefs in memory; the file has the old state.
             preferences.edit().apply { previous.forEach { (key, value) -> putString(key, value) } }.commit()
-            throw IllegalStateException("The pairing could not be saved on this phone.")
+            throw IllegalStateException(NOT_SAVED)
         }
     }
 
     /**
      * Names the device key the next pairing under [id] creates: a separate one while [id] holds a
-     * pairing, whose key must keep working. Recorded as unused before it exists, until [save] makes
-     * it live, so [deleteUnusedKeys] finds it whatever happens in between.
+     * pairing, stored or pending, whose key must keep working. Recorded as unused before it exists,
+     * until [addPending], so [deleteUnusedKeys] finds it whatever happens in between.
      */
     fun stageKey(id: String): String = synchronized(LOCK) {
-        val keyId = if (accounts().any { it.id == id }) UUID.randomUUID().toString() else id
-        check(writeUnusedKeys((unusedKeys() + keyId).distinct())) { "The pairing could not be saved on this phone." }
+        val held = accounts().any { it.id == id } || pending(id).isNotEmpty()
+        val keyId = if (held) UUID.randomUUID().toString() else id
+        check(writeUnusedKeys((unusedKeys() + keyId).distinct())) { NOT_SAVED }
         keyId
     }
 
-    /**
-     * Records, before the server is asked, that a re-pair of [id] may replace its key there. Still set
-     * until the user has seen how that ended: the stored key may no longer work.
-     * [save], [remove] and [rePairSettled] end it. Nothing to record while [id] holds no pairing.
-     */
-    fun rePairSent(id: String): Unit = synchronized(LOCK) {
-        if (accounts().none { it.id == id }) return
-        check(write(UNCONFIRMED, (strings(UNCONFIRMED) + id).distinct())) { "The pairing could not be saved on this phone." }
-    }
-
-    fun rePairUnconfirmed(id: String): Boolean = synchronized(LOCK) { id in strings(UNCONFIRMED) }
-
-    /** The user closed the message saying how the re-pair of [id] failed. */
-    fun rePairSettled(id: String): Unit = synchronized(LOCK) { write(UNCONFIRMED, strings(UNCONFIRMED) - id) }
-
-    /** Deletes the keys of unfinished and replaced pairings, never a stored pairing's. Not for use during a pairing. */
+    /** Deletes the keys of unfinished and replaced pairings, never a stored or pending pairing's. Not for use during a pairing. */
     fun deleteUnusedKeys(delete: (keyId: String) -> Boolean): Unit = synchronized(LOCK) {
         val unused = unusedKeys().ifEmpty { return }
-        val live = accounts().map { it.keyId }
+        val live = accounts().map { it.keyId } + pending().map { it.keyId }
         writeUnusedKeys(unused.filterNot { it in live || delete(it) })
     }
 
-    private fun unusedKeys() = strings(UNUSED_KEYS)
+    /** Every pairing and every key on record. A registration changes it before it creates anything. */
+    fun state(): Any = synchronized(LOCK) { Triple(accounts(), pending(), unusedKeys()) }
 
-    private fun writeUnusedKeys(keyIds: List<String>) = write(UNUSED_KEYS, keyIds)
+    private fun unusedKeys(): List<String> =
+        JSONArray(preferences.getString(UNUSED_KEYS, null) ?: "[]").let { values -> List(values.length(), values::getString) }
 
-    private fun strings(key: String): List<String> =
-        JSONArray(preferences.getString(key, null) ?: "[]").let { values -> List(values.length(), values::getString) }
+    private fun writeUnusedKeys(keyIds: List<String>) =
+        preferences.edit().putString(UNUSED_KEYS, JSONArray(keyIds).toString()).commit()
 
-    private fun write(key: String, values: List<String>) =
-        preferences.edit().putString(key, JSONArray(values).toString()).commit()
-
-    /** Removes [id]; [deleteUnusedKeys] deletes its key if the caller could not. Its push credentials stay staged to its server, so another server never reuses them. */
+    /**
+     * Removes [id] with the pending pairings of its device; one for another device there stays.
+     * [deleteUnusedKeys] deletes the keys if the caller could not. Its push credentials stay staged to
+     * its server, so another server never reuses them.
+     */
     fun remove(id: String): Unit = synchronized(LOCK) {
         val (removed, kept) = accounts().partition { it.id == id }
         removed.forEach { stage(it.id, it.serverUrl) }
+        val (dropped, waiting) = pending().partition { p -> p.id == id && removed.any { it.deviceId == p.deviceId } }
         preferences.edit()
             .putString(PAIRINGS, encode(kept))
-            .putString(UNUSED_KEYS, JSONArray((unusedKeys() + removed.map { it.keyId }).distinct()).toString())
-            .putString(UNCONFIRMED, JSONArray(strings(UNCONFIRMED) - id).toString())
+            .putString(PENDING, PendingPairing.encode(waiting))
+            .putString(UNUSED_KEYS, JSONArray((unusedKeys() + (removed.map { it.keyId } + dropped.map { it.keyId })).distinct()).toString())
             .commit()
     }
 
     /** Removes every pairing. Callers have unregistered every push instance first (`SecurityWipe.clearPush`). */
     fun clear(): Unit = synchronized(LOCK) {
-        preferences.edit().remove(PAIRINGS).remove(STAGED).remove(UNCONFIRMED).apply { LEGACY_KEYS.forEach { remove(it) } }
+        preferences.edit().remove(PAIRINGS).remove(STAGED).remove(PENDING).apply { LEGACY_KEYS.forEach { remove(it) } }
             .commit()
     }
 
@@ -194,7 +239,7 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
         if (LEGACY_KEYS.none { preferences.contains(it) }) return
         val legacy = legacy(preferences.all)
         val listed = decode(preferences.getString(PAIRINGS, null))
-        val edit = preferences.edit().remove(PAIRINGS).remove(UNCONFIRMED).apply { LEGACY_KEYS.forEach { remove(it) } }
+        val edit = preferences.edit().remove(PAIRINGS).apply { LEGACY_KEYS.forEach { remove(it) } }
         if (legacy != null) {
             edit.putString(PAIRINGS, encode(listOf(legacy)))
             preferences.getString("installation_id", null)?.let { id ->
@@ -222,7 +267,8 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
         private const val NEXT_ID = "next_id"
         private const val STAGED = "staged_origins"
         private const val UNUSED_KEYS = "unused_keys"
-        private const val UNCONFIRMED = "unconfirmed_re_pairs"
+        private const val PENDING = "pending_pairings"
+        private const val NOT_SAVED = "The pairing could not be saved on this phone."
         private const val UNKNOWN_ORIGIN = "unknown"
         private val LEGACY_KEYS = listOf(
             "server_url", "device_id", "device_name", "username", "user_id", "can_sign_on",

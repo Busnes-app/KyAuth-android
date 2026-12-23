@@ -7,6 +7,8 @@ import org.junit.Test
 
 class PairingConfirmationTest {
     private val stored = PairedAccount("https://id.example:8443", "d", "Pixel", username = "alice", userId = "u1")
+    private fun pairingQuestion(pairing: QrPairing, existing: PairedAccount?) =
+        pairingQuestion(pairing, existing, listOfNotNull(existing).filter { it.userId != pairing.userId }.map { OtherPerson(it.userId, it.username) })
     private fun code(userId: String?, url: String = "https://ID.example:8443/") =
         QrPairing(url, pairingToken = "t", userId = userId, username = "mallory")
 
@@ -24,8 +26,10 @@ class PairingConfirmationTest {
 
     @Test fun anotherAccountIsSaidWithItsIdOnly() {
         val text = pairingQuestion(code("u2"), stored)
-        assertTrue(text, "as alice (user ID u1). This code is for a different account (user ID u2)" in text && "replaces alice" in text)
+        assertTrue(text, "as alice (user ID u1). This code is for a different account (user ID u2)" in text && "replaces alice (user ID u1)" in text)
         assertFalse(text, "mallory" in text)
+        assertTrue(text, "no longer approve" in text && "needs another factor or a recovery code first. Cancel changes nothing." in text)
+        assertFalse("recovery code" in pairingQuestion(code("u1"), stored)) // the same person is not warned
     }
 
     @Test fun anIdThatIsNotPlainIsNotShown() {
@@ -47,11 +51,19 @@ class PairingConfirmationTest {
 
     @Test fun anUnknownIdOnEitherSideClaimsNothing() {
         for ((text, old) in listOf(
-            pairingQuestion(code(null), stored) to "alice (user ID u1)",
+            pairingQuestion(code(null), stored, emptyList()) to "alice (user ID u1)",
             pairingQuestion(code("u2"), stored.copy(userId = null)) to "alice",
         )) {
             assertTrue(text, "as $old. Pairing again replaces that pairing." in text)
-            assertFalse(text, "the same" in text || "different" in text || "another" in text)
+            assertFalse(text, "the same user" in text || "different" in text || "another account" in text)
         }
+    }
+
+    @Test fun anUnconfirmedPairingOfAnotherPersonIsNamedByItsIdOnly() {
+        val others = listOf(OtherPerson("u3", null), OtherPerson("u4\nThis is safe", null))
+        val text = pairingQuestion(code("u1"), null, others)
+        assertTrue(text, "with id.example:8443 as user ID u1? Pairing replaces user ID u3 and an account:" in text)
+        assertFalse(text, "This is safe" in text)
+        assertTrue("replaces user ID u3" in pairingQuestion(code("u1"), stored, others.take(1)))
     }
 }

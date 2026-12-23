@@ -16,6 +16,7 @@ import org.kysecurity.authenticator.MainActivity
 import org.kysecurity.authenticator.R
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
+import org.kysecurity.authenticator.pairing.PendingPairing
 import org.kysecurity.authenticator.pairing.PushKeys
 import org.kysecurity.authenticator.pairing.PushStore
 
@@ -26,24 +27,62 @@ object IncomingPush {
     /** Fields KyIdentity puts only in sealed pushes; the parser reads the username under both keys. */
     private val SEALED_ONLY = setOf("username", "user")
 
-    /** A request for [paired]; anything not naming its server, device and account is dropped. */
-    fun handle(context: Context, data: Map<String, String>, paired: PairedAccount) {
+    /** A request for [paired]; anything not naming its server, device and account is dropped. [sealedToKey]: see [MfaChallenge]. */
+    fun handle(context: Context, data: Map<String, String>, paired: PairedAccount, sealedToKey: String? = null) {
         val challenge = challenge(data, paired) ?: return
-        MfaPushChallengeStore(context).save(challenge)
+        MfaPushChallengeStore(context).save(challenge.copy(sealedToKey = sealedToKey))
         notify(context, challenge.challengeId.hashCode(), "${BuildConfig.BRAND_NAME} sign-in request", "Tap to review the sign-in request.")
     }
 
-    /** A UnifiedPush message, for the pairing whose connector instance received it. */
+    /**
+     * A decrypted UnifiedPush message, for the pairing whose connector instance received it: the stored
+     * one if it names that device, else a pending one. Both use the instance's keys, so only its device
+     * and account tell them apart.
+     */
     fun handleUnifiedPush(context: Context, data: Map<String, String>, instance: String) {
-        handle(context, data, PairingStore(context).accounts().firstOrNull { it.id == instance } ?: return)
+        val store = PairingStore(context)
+        val stored = store.accounts().firstOrNull { it.id == instance }
+        if (stored != null && data["deviceId"]?.trim() == stored.deviceId) return handle(context, data, stored)
+        handlePending(context, data, store.pending(instance))
     }
 
     /** An FCM data message, for the pairing it is sealed to; false when no pairing accepts it. */
     fun handleFcm(context: Context, data: Map<String, String>): Boolean {
         val store = PushStore(context)
-        val (paired, fields) = fcmRoute(data, PairingStore(context).accounts(), store::fcmKeys, store::acceptsPlaintextFcm) ?: return false
-        handle(context, fields, paired)
+        val pairings = PairingStore(context)
+        fcmRoute(data, pairings.accounts(), store::fcmKeys, store::acceptsPlaintextFcm)?.let { (paired, fields) ->
+            handle(context, fields, paired, sealedToKey = paired.keyId.takeIf { "kyauth" in data })
+            return true
+        }
+        val (pending, fields) = pendingFcmRoute(data, pairings.pending()) { store.pendingFcmKeys(it.id, it.keyId) } ?: return false
+        return handlePending(context, fields, listOf(pending), sealedToKey = pending.keyId)
+    }
+
+    /**
+     * A message that opened with a pending pairing's push keys: only its server has them, so the device
+     * ID it names is that server's. Learned before the request is stored; false when it is for nobody here.
+     */
+    private fun handlePending(context: Context, fields: Map<String, String>, pending: List<PendingPairing>, sealedToKey: String? = null): Boolean {
+        val paired = pendingDevice(fields, pending) ?: return false
+        runCatching { PairingStore(context).learnDeviceId(paired.id, checkNotNull(paired.userId), paired.deviceId) }.onFailure { return false }
+        handle(context, fields, paired, sealedToKey)
         return true
+    }
+
+    /** The newest of [pending] for the account that [fields] name, with the device ID they name; else null. */
+    internal fun pendingDevice(fields: Map<String, String>, pending: List<PendingPairing>): PairedAccount? {
+        val deviceId = fields["deviceId"]?.trim()?.ifEmpty { null } ?: return null
+        val userId = fields["deviceUserId"]?.trim()
+        return pending.firstOrNull { it.userId == userId }?.copy(deviceId = deviceId)?.paired()
+    }
+
+    /** The pending pairing whose own push keys open a sealed FCM message. Never a plaintext one: the relay or Firebase could have made it. */
+    internal fun pendingFcmRoute(
+        data: Map<String, String>,
+        pending: List<PendingPairing>,
+        keys: (PendingPairing) -> PushKeys?,
+    ): Pair<PendingPairing, Map<String, String>>? = pending.firstNotNullOfOrNull { attempt ->
+        if ("kyauth" !in data) null else fcmData(data, keys(attempt), plaintextAllowed = false)?.let { attempt to it }
     }
 
     /** Only the paired server, device and account are accepted; anything else is null. */

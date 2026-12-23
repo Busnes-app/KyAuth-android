@@ -10,6 +10,10 @@ data class MfaChallenge(
     val expiresAtEpochMs: Long,
     /** The pairing the request came to; only its device key answers it. */
     val pairingId: String,
+    /** The device it names there; a pairing may have a pending one for another account beside it. */
+    val deviceId: String = "",
+    /** The device key registered with the push keys this was sealed to, or null when the push keys don't tell. */
+    val sealedToKey: String? = null,
 ) {
     init {
         require(challengeId.isNotBlank()) { "Challenge ID is required" }

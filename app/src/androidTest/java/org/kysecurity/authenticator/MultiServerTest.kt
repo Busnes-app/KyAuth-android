@@ -1,6 +1,7 @@
 package org.kysecurity.authenticator
 
 import android.content.Context
+import android.content.DialogInterface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -18,6 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.authenticator.mfa.IncomingPush
 import org.kysecurity.authenticator.mfa.MfaChallenge
 import org.kysecurity.authenticator.mfa.MfaPushChallengeStore
 import org.kysecurity.authenticator.pairing.DeviceRevokeClient
@@ -25,8 +27,10 @@ import org.kysecurity.authenticator.pairing.DeviceKeyGone
 import org.kysecurity.authenticator.pairing.DeviceSigningKey
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
+import org.kysecurity.authenticator.pairing.PendingPairing
 import org.kysecurity.authenticator.pairing.PushCredential
 import org.kysecurity.authenticator.pairing.PushStore
+import org.kysecurity.authenticator.pairing.QrPairing
 import org.kysecurity.authenticator.pairing.makeTestDeviceKey
 import org.kysecurity.authenticator.pairing.withFailingKeyStore
 import org.kysecurity.authenticator.security.AppLockManager
@@ -117,45 +121,103 @@ class MultiServerTest {
         assertEquals(listOf(a.keyId, "k2"), PairingStore(context).accounts().map { it.keyId })
     }
 
-    @Test fun anInterruptedRePairIsToldNextToItsPairing() {
-        PairingStore(context).rePairSent(b.id)
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                fun notices() = texts(activity.window.decorView).filter { "may have stopped working" in it }
-                assertTrue(notices().toString(), notices().single().contains("b.example:8443: "))
-                MainActivity::class.java.getDeclaredField("activeTab").apply { isAccessible = true }.set(activity, MainActivity.Tab.SETTINGS)
-                call(activity, "renderContent")
-                assertEquals(1, notices().size)
-                PairingStore(context).save(b.copy(repairedKeyId = "k2")) // a later re-pair succeeded
-                call(activity, "renderContent")
-                assertEquals(emptyList<String>(), notices())
+    private fun pending(url: String, id: String, userId: String) =
+        PendingPairing(id, "pending-$userId", url, userId, username = "carol", deviceName = "Fixture").also(PairingStore(context)::addPending)
+
+    @Test fun replacingAnotherPersonIsAskedAndCancelChangesNothing() {
+        shown { activity, _ ->
+            fun ask(userId: String): AlertDialog {
+                call(activity, "showPairingConfirmation", QrPairing::class.java to QrPairing(b.serverUrl, pinCode = "123456", userId = userId))
+                @Suppress("UNCHECKED_CAST")
+                return (MainActivity::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }.get(activity) as Set<AlertDialog>).last()
             }
+            val before = PairingStore(context).state()
+            val dialog = ask("uc")
+            val texts = texts(dialog.window!!.decorView)
+            assertTrue(texts.toString(), texts.any { "Pairing replaces bob (user ID ub)" in it && "recovery code first" in it })
+            assertTrue(texts.toString(), "Replace" in texts && "Pair" !in texts)
+            val cancel = dialog.getButton(DialogInterface.BUTTON_NEGATIVE)
+            assertTrue(cancel.isFocused || cancel.isInTouchMode)
+            cancel.performClick()
+            assertEquals(before, PairingStore(context).state())
+            assertFalse(PairingStore(context).stagedElsewhere(b.id, a.serverUrl)) // nothing was prepared either
+            // The same person only gets the usual question.
+            val same = texts(ask("ub").window!!.decorView)
+            assertTrue(same.toString(), "Pair" in same && same.none { "recovery code" in it })
+        }
+    }
+
+    private fun open(activity: MainActivity, tab: MainActivity.Tab): List<String> {
+        MainActivity::class.java.getDeclaredField("activeTab").apply { isAccessible = true }.set(activity, tab)
+        call(activity, "renderContent")
+        return texts(activity.window.decorView)
+    }
+
+    @Test fun anUnconfirmedRePairIsToldUntilItIsSettled() {
+        pending(b.serverUrl, b.id, "ub")
+        shown { activity, _ ->
+            for (tab in MainActivity.Tab.entries) {
+                val texts = open(activity, tab)
+                assertEquals(texts.toString(), 1, texts.count { "both are kept" in it && "b.example:8443, user ID ub" in it })
+                assertTrue(texts.toString(), "Check again" in texts && "Remove unconfirmed pairing" in texts)
+            }
+            PairingStore(context).save(b.copy(repairedKeyId = "k2")) // a later re-pair succeeded
+            assertFalse("Not confirmed yet" in open(activity, MainActivity.Tab.VAULT))
         }
         assertEquals(2, PairingStore(context).accounts().size)
     }
 
-    @Test fun aFailedRePairIsToldUntilTheUserClosesItsMessage() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val closings = listOf<Pair<Boolean, (AlertDialog) -> Unit>>(
-            true to { it.getButton(AlertDialog.BUTTON_POSITIVE).performClick() },
-            true to { it.cancel() }, // Back
-            false to { AppLockManager.lock() }, // last: it ends the unlocked state
+    @Test fun anotherAccountsRequestMakesItsPendingPairingCheckable() {
+        pending(b.serverUrl, b.id, "uc") // the same server, another account: its device ID is unknown
+        fun request(userId: String) = mapOf(
+            "deviceId" to "dev-c", "deviceUserId" to userId, "challengeId" to "cc", "purpose" to "login", "matchDigits" to "42",
+            "username" to "carol", "expiresAtEpochMs" to (System.currentTimeMillis() + 60_000).toString(),
         )
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            for ((byUser, close) in closings) {
-                PairingStore(context).rePairSent(b.id)
-                scenario.onActivity { activity ->
-                    call(activity, "showRePairFailure", String::class.java to b.id, String::class.java to "timeout.")
-                    val open = MainActivity::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }.get(activity) as Collection<*>
-                    val dialog = open.single() as AlertDialog
-                    val said = texts(dialog.window!!.decorView)
-                    assertTrue(said.toString(), said.any { "Pairing failed: timeout. Your existing pairing was kept." in it })
-                    assertTrue(PairingStore(context).rePairUnconfirmed(b.id)) // on screen is not yet read
-                    close(dialog)
-                }
-                instrumentation.waitForIdleSync()
-                assertEquals(!byUser, PairingStore(context).rePairUnconfirmed(b.id))
+        shown { activity, _ ->
+            assertFalse("Check again" in open(activity, MainActivity.Tab.VAULT))
+            IncomingPush.handleUnifiedPush(context, request("someone else"), b.id)
+            assertNull(PairingStore(context).pending().single().deviceId)
+            assertNull(MfaPushChallengeStore(context).load(b.id))
+            IncomingPush.handleUnifiedPush(context, request("uc"), b.id)
+            assertEquals("dev-c", PairingStore(context).pending().single().deviceId)
+            call(activity, "loadPendingPushChallenge")
+            val texts = open(activity, MainActivity.Tab.VAULT)
+            assertTrue(texts.toString(), "Check again" in texts && texts.any { "Account: carol" in it })
+            assertEquals(listOf(a, b), PairingStore(context).accounts()) // still paired as before
+        }
+    }
+
+    @Test fun aPendingPairingIsRemovedWithoutTheStoredOne() {
+        val attempt = pending(b.serverUrl, b.id, "ub")
+        makeTestDeviceKey(attempt.keyId)
+        shown { activity, _ ->
+            call(activity, "removePending", String::class.java to attempt.id, List::class.java to listOf(attempt.keyId))
+            assertFalse("Not confirmed yet" in texts(activity.window.decorView))
+        }
+        assertNull(DeviceSigningKey.existingPublicKeyBase64(attempt.keyId))
+        assertEquals(listOf(a, b), PairingStore(context).accounts())
+        assertEquals(emptyList<PendingPairing>(), PairingStore(context).pending())
+    }
+
+    @Test fun unpairingTheLastServerKeepsAnotherServersPendingPairing() {
+        PairingStore(context).remove(a.id)
+        val attempt = pending("https://c.example", PairingStore(context).idFor("https://c.example"), "uc")
+        makeTestDeviceKey(attempt.keyId)
+        try {
+            shown { activity, _ ->
+                call(
+                    activity, "finishUnpair",
+                    DeviceRevokeClient.Outcome::class.java to DeviceRevokeClient.Outcome.FAILED,
+                    PairedAccount::class.java to b, String::class.java to null,
+                )
+                assertEquals(true, call(activity, "showsVault"))
+                assertTrue("Not confirmed yet" in open(activity, MainActivity.Tab.VAULT))
             }
+            assertEquals(emptyList<PairedAccount>(), PairingStore(context).accounts())
+            assertEquals(listOf(attempt), PairingStore(context).pending())
+            assertNotNull(DeviceSigningKey.existingPublicKeyBase64(attempt.keyId))
+        } finally {
+            DeviceSigningKey.deleteKey(attempt.keyId)
         }
     }
 

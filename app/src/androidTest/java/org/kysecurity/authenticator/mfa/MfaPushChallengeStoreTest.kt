@@ -17,15 +17,16 @@ class MfaPushChallengeStoreTest {
 
     private fun challenge(id: String, pairingId: String) = MfaChallenge(
         challengeId = id, matchDigits = "42", decoyDigits = listOf("17"), serverUrl = "https://example.test",
-        purpose = "login", expiresAtEpochMs = System.currentTimeMillis() + 60_000, pairingId = pairingId,
+        purpose = "login", expiresAtEpochMs = System.currentTimeMillis() + 60_000, pairingId = pairingId, deviceId = "dev", sealedToKey = "k2",
     )
 
     @Before @After fun reset() = store.clearAll()
 
     @Test fun eachPairingKeepsItsOwnRequest() {
-        store.save(challenge("a", "p1"))
+        val first = challenge("a", "p1")
+        store.save(first)
         store.save(challenge("b", "p2"))
-        assertEquals("a", store.load("p1")?.challengeId)
+        assertEquals(first, store.load("p1")) // every field, so the check knows which device and key it was for
         assertEquals("b", store.load("p2")?.challengeId)
         store.clear("p1", "a")
         assertNull(store.load("p1"))

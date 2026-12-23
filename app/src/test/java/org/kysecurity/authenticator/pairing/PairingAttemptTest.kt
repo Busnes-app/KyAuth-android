@@ -3,7 +3,6 @@ package org.kysecurity.authenticator.pairing
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -11,53 +10,12 @@ import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 
-/** A re-pair against a fake Keystore. A process death is a copy of what is stored at that moment, read by a new [Phone]. */
+/** Pairings on a [Phone] with a fake Keystore. */
 class PairingAttemptTest {
-    private class Phone(
-        val pairingPrefs: InMemoryPrefs = InMemoryPrefs(),
-        val pushPrefs: InMemoryPrefs = InMemoryPrefs(),
-        val keystore: LinkedHashMap<String, String> = LinkedHashMap(),
-    ) : DeviceKeys {
-        val store = PairingStore { pairingPrefs }
-        var onDelete: (String) -> Boolean = { true }
-        var onGenerated: () -> Unit = {}
-        var failGeneration = false
-
-        fun push() = PushStore({ pushPrefs }, store, { String(it) }, { it.toByteArray() })
-        fun attempt() = PairingAttempt(store, push(), this)
-        fun died() = Phone(pairingPrefs.copy(), pushPrefs.copy(), LinkedHashMap(keystore))
-        fun started() = apply { attempt().cleanUp() }
-
-        override fun regenerate(keyId: String, challenge: ByteArray): GeneratedDeviceKey {
-            keystore.remove(keyId)
-            if (failGeneration) throw IllegalStateException("no key")
-            return GeneratedDeviceKey("pub-${++made}", emptyList()).also {
-                keystore[keyId] = it.publicKeyBase64
-                onGenerated()
-            }
-        }
-
-        override fun deleteKey(keyId: String): Boolean = onDelete(keyId).also { if (it) keystore.remove(keyId) }
-
-        fun pair(url: String, deviceId: String, register: (GeneratedDeviceKey) -> Unit = {}): PairedAccount =
-            attempt().run(store.idFor(url), url, PushCredential(PushCredential.FCM, "token"), ByteArray(32)) { key, _ ->
-                register(key)
-                PairedAccount(url, deviceId, "Pixel", userId = "u")
-            }
-
-        /** Everything [url]'s pairing needs to keep working: entry, device key, push keys and registration. */
-        fun working(url: String): List<Any?> {
-            val paired = store.accounts().single { it.serverUrl == url }
-            val push = push()
-            return listOf(paired, keystore[paired.keyId], push.fcmKeys(paired.id)?.encode(), push.registered(paired.id))
-                .onEach { assertNotNull(it) }
-        }
-    }
-
     private companion object {
         const val A = "https://a.example"
         const val B = "https://b.example"
-        var made = 0
+        const val C = "https://c.example"
     }
 
     private val phone = Phone()
@@ -102,11 +60,36 @@ class PairingAttemptTest {
         assertNoLeftovers(phone)
     }
 
-    @Test fun aFailedRegistrationKeepsTheOldPairing() {
+    @Test fun aRefusedRegistrationKeepsTheOldPairingAndDropsTheNewKey() {
+        val refusal = PairingRefused("invalid or expired pairing token")
+        assertEquals(refusal, assertThrows(PairingRefused::class.java) { phone.pair(A, "dev-a") { throw refusal } })
+        assertNothingChanged(phone)
+        assertThrows(PairingRefused::class.java) { phone.pair(C, "dev-c") { throw refusal } } // a first pairing
+        assertNothingChanged(phone)
+    }
+
+    /** The old pairings as they were, and beside them one key for each of [attempts], with its push keys. */
+    private fun assertPending(phone: Phone, url: String, vararg attempts: String) {
+        assertEquals(oldA, phone.working(A))
+        assertEquals(oldB, phone.working(B))
+        val pending = phone.store.pending()
+        assertEquals(attempts.toList(), pending.map { phone.keystore.getValue(it.keyId) }) // newest first
+        assertTrue(pending.all { it.serverUrl == url && it.userId == "u" })
+        assertEquals(attempts.size, pending.mapNotNull { phone.push().pendingFcmKeys(it.id, it.keyId)?.p256dh }.toSet().size)
+        assertEquals((phone.store.accounts().map { it.keyId } + pending.map { it.keyId }).toSet(), phone.keystore.keys)
+    }
+
+    @Test fun anUnclearRegistrationKeepsTheOldPairingAndTheNewKey() {
+        val attempts = mutableListOf<String>()
         for (failure in listOf(IOException("timeout"), IllegalStateException("HTTP 503"), IllegalStateException(REPLY_UNVERIFIED), IllegalStateException(OTHER_ACCOUNT))) {
-            assertEquals(failure, assertThrows(failure.javaClass) { phone.pair(A, "dev-a") { throw failure } })
-            assertNothingChanged(phone)
+            val thrown = assertThrows(PairingUnclear::class.java) {
+                phone.pair(A, "dev-a") { attempts.add(0, it.publicKeyBase64); throw failure }
+            }
+            assertEquals(failure, thrown.cause)
+            assertPending(phone, A, *attempts.toTypedArray())
+            assertPending(phone.died().started(), A, *attempts.toTypedArray())
         }
+        assertEquals(setOf("dev-a"), phone.store.pending().map { it.deviceId }.toSet()) // the same user keeps its device ID
     }
 
     @Test fun aFailedKeyGenerationKeepsTheOldPairing() {
@@ -116,7 +99,15 @@ class PairingAttemptTest {
     }
 
     @Test fun aFailedSaveKeepsTheOldPairing() {
-        assertThrows(IllegalStateException::class.java) { phone.pair(A, "dev-a") { phone.pairingPrefs.failingCommits = 1 } }
+        lateinit var key: String
+        assertThrows(PairingUnclear::class.java) { phone.pair(A, "dev-a") { key = it.publicKeyBase64; phone.pairingPrefs.failingCommits = 1 } }
+        assertPending(phone, A, key) // the server has switched to it
+    }
+
+    @Test fun anAttemptThatCannotBeStoredAsksNoServer() {
+        phone.onGenerated = { phone.pairingPrefs.failingCommits = 1 }
+        val thrown = assertThrows(IllegalStateException::class.java) { phone.pair(A, "dev-a") { error("asked") } }
+        assertFalse(thrown.toString(), thrown is PairingUnclear || thrown.message == "asked")
         assertNothingChanged(phone)
     }
 
@@ -127,10 +118,14 @@ class PairingAttemptTest {
         assertOldPairingSurvives(dead)
     }
 
-    @Test fun deathAfterRegistrationKeepsTheOldPairing() {
+    @Test fun deathWhileTheServerIsAskedKeepsBothKeys() {
         lateinit var dead: Phone
-        phone.pair(A, "dev-a") { dead = phone.died() } // the server's answer is in, nothing is saved
-        assertOldPairingSurvives(dead)
+        lateinit var key: String
+        phone.pair(A, "dev-a") { key = it.publicKeyBase64; dead = phone.died() } // the server's answer may be in; nothing is saved
+        assertPending(dead, A, key)
+        assertPending(dead.started(), A, key)
+        assertPending(dead.died().started(), A, key)
+        assertEquals(emptyList<PendingPairing>(), phone.store.pending()) // this one was saved
     }
 
     private fun assertOldPairingSurvives(dead: Phone) {
@@ -139,57 +134,59 @@ class PairingAttemptTest {
         assertNothingChanged(dead.started())
     }
 
-    @Test fun deathBetweenTheServersAnswerAndTheSaveIsToldUntilARePairSucceeds() {
-        lateinit var dead: Phone
-        val id = PairedAccount.LEGACY_ID
-        phone.pair(A, "dev-a") { dead = phone.died() }
-        assertFalse(phone.store.rePairUnconfirmed(id)) // this one was saved
-        assertOldPairingSurvives(dead)
-        assertTrue(dead.store.rePairUnconfirmed(id))
-        assertEquals(listOf(id), dead.store.accounts().map { it.id }.filter(dead.store::rePairUnconfirmed)) // only that pairing
-        dead.failGeneration = true
-        assertThrows(IllegalStateException::class.java) { dead.pair(A, "dev-a") }
-        assertTrue(dead.died().started().store.rePairUnconfirmed(id))
-        dead.failGeneration = false
-        dead.pair(A, "dev-a")
-        assertFalse(dead.died().store.rePairUnconfirmed(id))
-        assertARepaired(dead)
+    @Test fun aNewCodesAnswerReplacesEverythingBefore() {
+        repeat(2) { assertThrows(PairingUnclear::class.java) { phone.pair(A, "dev-a") { throw IOException("timeout") } } }
+        phone.pair(A, "dev-a")
+        assertEquals(emptyList<PendingPairing>(), phone.store.pending())
+        assertARepaired(phone)
     }
 
-    @Test fun anAttemptTheServerNeverSawIsNotUnconfirmed() {
+    @Test fun aRefusedNewCodeKeepsAnEarlierPendingKey() {
+        lateinit var key: String
+        assertThrows(PairingUnclear::class.java) { phone.pair(A, "dev-a") { key = it.publicKeyBase64; throw IOException("timeout") } }
+        assertThrows(PairingRefused::class.java) { phone.pair(A, "dev-a") { throw PairingRefused("expired") } }
+        assertPending(phone, A, key)
+    }
+
+    @Test fun anAttemptTheServerNeverSawIsNotPending() {
         lateinit var dead: Phone
         phone.onGenerated = { dead = phone.died() }
         phone.pair(A, "dev-a")
-        assertFalse(dead.store.rePairUnconfirmed(PairedAccount.LEGACY_ID))
-        phone.onGenerated = {}
-        phone.pair("https://c.example", "dev-c") { dead = phone.died() } // a first pairing has nothing to warn about
-        assertTrue(dead.store.accounts().none { dead.store.rePairUnconfirmed(it.id) })
+        assertEquals(emptyList<PendingPairing>(), dead.store.pending())
     }
 
-    @Test fun aFailureStaysUnconfirmedUntilTheUserClosedItsMessage() {
-        val id = PairedAccount.LEGACY_ID
-        assertThrows(IOException::class.java) { phone.pair(A, "dev-a") { throw IOException("timeout") } }
-        assertTrue(phone.store.rePairUnconfirmed(id))
-        phone.store.rePairSettled(id)
-        assertFalse(phone.died().store.rePairUnconfirmed(id))
+    @Test fun theCodeIsNeverStored() {
+        lateinit var dead: Phone
+        phone.pair(A, "dev-a") { dead = phone.died() }
+        val stored = dead.pairingPrefs.all.toString() + dead.pushPrefs.all
+        assertTrue(stored, "pending_pairings" in stored && Phone.PIN !in stored)
     }
 
-    @Test fun aFailedSaveKeepsARePairUnconfirmed() {
-        assertThrows(IllegalStateException::class.java) { phone.pair(A, "dev-a") { phone.pairingPrefs.failingCommits = 1 } }
-        assertTrue(phone.store.rePairUnconfirmed(PairedAccount.LEGACY_ID))
-    }
-
-    @Test fun unpairForgetsTheUnconfirmedRePairAndLeavesNoKey() {
+    @Test fun unpairRemovesTheUnconfirmedRePairAndLeavesNoKey() {
         phone.onDelete = { false }
         phone.pair(A, "dev-a")
-        assertThrows(IOException::class.java) { phone.pair(A, "dev-a") { throw IOException("timeout") } }
-        val id = PairedAccount.LEGACY_ID
-        phone.store.remove(id) // its own key could not be deleted either
+        assertThrows(PairingUnclear::class.java) { phone.pair(A, "dev-a") { throw IOException("timeout") } }
+        phone.store.remove(PairedAccount.LEGACY_ID) // its own key could not be deleted either
         phone.onDelete = { true }
         phone.attempt().cleanUp()
-        assertFalse(phone.store.rePairUnconfirmed(id))
+        assertEquals(emptyList<PendingPairing>(), phone.store.pending())
         assertEquals(oldB, phone.working(B))
         assertNoLeftovers(phone)
+    }
+
+    @Test fun aPendingFirstPairingKeepsItsIdAndKeyFromOtherServers() {
+        val fresh = Phone()
+        lateinit var key: String
+        assertThrows(PairingUnclear::class.java) { fresh.pair(A, "dev-a") { key = it.publicKeyBase64; throw IOException("timeout") } }
+        val restarted = fresh.died().started()
+        restarted.pair(B, "dev-b")
+        val pending = restarted.store.pending().single()
+        assertEquals(PairedAccount.LEGACY_ID, pending.id)
+        assertNull(pending.deviceId) // only its server can name it
+        assertNotEquals(pending.id, restarted.store.accounts().single().id)
+        assertEquals(key, restarted.keystore[pending.keyId])
+        assertEquals(pending.id, restarted.store.idFor(A))
+        assertNotEquals(pending.keyId, restarted.store.stageKey(pending.id)) // a new attempt keeps the pending key
     }
 
     @Test fun deathAfterSavingKeepsTheNewPairing() {
@@ -221,9 +218,36 @@ class PairingAttemptTest {
         assertNothingChanged(phone.started())
     }
 
-    @Test fun aFirstPairingThatFailsLeavesNothing() {
-        assertThrows(IOException::class.java) { phone.pair("https://c.example", "dev-c") { throw IOException("timeout") } }
-        assertNothingChanged(phone)
+    @Test fun anotherPersonsPairingIsReplacedOnlyIfAgreed() {
+        val alice = listOf(OtherPerson("u", null))
+        assertEquals(alice, phone.store.others("$A/", "v"))
+        assertEquals(emptyList<OtherPerson>(), phone.store.others(A, "u")) // the same person
+        assertEquals(emptyList<OtherPerson>(), phone.store.others(C, "v")) // no pairing there
+        for (agreed in listOf(emptyList(), listOf(OtherPerson("w", null)))) {
+            assertThrows(IllegalStateException::class.java) { phone.pair(A, "dev-v", "v", agreed) { error("asked A") } }
+                .let { assertTrue(it.message, "changed" in it.message!!) }
+            assertNothingChanged(phone)
+            assertEquals(emptyList<PendingPairing>(), phone.store.pending())
+        }
+        phone.pair(A, "dev-v", "v", alice)
+        assertEquals("v", phone.store.accounts().single { it.serverUrl == A }.userId)
+        assertEquals(oldB, phone.working(B))
+        assertNoLeftovers(phone)
+    }
+
+    @Test fun anotherPersonsUnconfirmedPairingCountsToo() {
+        val fresh = Phone()
+        assertThrows(PairingUnclear::class.java) { fresh.pair(A, "dev-v", "v") { throw IOException("timeout") } }
+        assertEquals(listOf(OtherPerson("v", null)), fresh.store.others(A, "u"))
+        assertThrows(IllegalStateException::class.java) { fresh.pair(A, "dev-a", "u", emptyList()) { error("asked A") } }
+        assertEquals("v", fresh.store.pending().single().userId)
+        assertEquals(1, fresh.keystore.size)
+        assertEquals(emptyList<OtherPerson>(), fresh.store.others(A, "v"))
+    }
+
+    @Test fun aPairingWithoutAUserMayBeAnotherPersons() {
+        phone.store.save(phone.store.accounts().first().copy(userId = null, username = "alice"))
+        assertEquals(listOf(OtherPerson(null, "alice")), phone.store.others(A, "u"))
     }
 
     @Test fun anIdAnotherServerTookSinceIsRefused() {
@@ -232,7 +256,7 @@ class PairingAttemptTest {
         fresh.pair(B, "dev-b")
         val b = fresh.working(B)
         assertThrows(IllegalStateException::class.java) {
-            fresh.attempt().run(confirmed, A, PushCredential(PushCredential.FCM, "token"), ByteArray(32)) { _, _ -> error("asked A") }
+            fresh.attempt().run(confirmed, Phone.code(A), "Pixel", Phone.TOKEN, ByteArray(32)) { _, _ -> error("asked A") }
         }.let { assertTrue(it.message, "changed" in it.message!!) }
         assertEquals(b, fresh.working(B))
         assertNull(fresh.store.accounts().find { it.serverUrl == A })
