@@ -68,10 +68,12 @@ import org.kysecurity.authenticator.pairing.PairingAttempt
 import org.kysecurity.authenticator.pairing.PairingCheck
 import org.kysecurity.authenticator.pairing.PairingUnclear
 import org.kysecurity.authenticator.pairing.PendingPairing
+import org.kysecurity.authenticator.pairing.notice
 import org.kysecurity.authenticator.pairing.pairingQuestion
 import org.kysecurity.authenticator.pairing.replacingOthers
 import org.kysecurity.authenticator.pairing.plainUserId
 import org.kysecurity.authenticator.pairing.serverName
+import org.kysecurity.authenticator.pairing.unpairQuestion
 import org.kysecurity.authenticator.pairing.PairingClient
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.pairing.QrPairing
@@ -1628,13 +1630,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showCheckOutcome(outcome: PairingCheck.Outcome) = when (outcome) {
-        is PairingCheck.Outcome.Confirmed -> toast("Pairing with ${serverName(outcome.account)} confirmed")
-        is PairingCheck.Outcome.NotPaired -> notice("Not paired", if (outcome.kept) R.string.check_not_paired_kept else R.string.check_not_paired)
-        PairingCheck.Outcome.ClockWrong -> notice("Not confirmed yet", R.string.check_clock_wrong)
-        PairingCheck.Outcome.KeyGone -> notice("Not confirmed yet", R.string.check_key_gone)
-        PairingCheck.Outcome.Unclear -> notice("Not confirmed yet", R.string.check_unclear)
-        PairingCheck.Outcome.Cancelled -> Unit
+    private fun showCheckOutcome(outcome: PairingCheck.Outcome) {
+        if (outcome is PairingCheck.Outcome.Confirmed) return toast("Pairing with ${serverName(outcome.account)} confirmed")
+        outcome.notice()?.let { (title, message) -> notice(title, message) }
     }
 
     /** Never during a registration: looks before the prompt, and again after it. */
@@ -2640,7 +2638,7 @@ class MainActivity : AppCompatActivity() {
             when (outcome) {
                 is PairingCheck.Outcome.Confirmed -> unpairIdentity(outcome.account)
                 PairingCheck.Outcome.Cancelled -> Unit
-                else -> confirmUnpairUnchecked(account, attempts)
+                else -> confirmUnpairUnchecked(account, attempts, outcome)
             }
         }
         // Every step that reads or deletes the device key holds the pairing guard. The steps
@@ -2676,13 +2674,13 @@ class MainActivity : AppCompatActivity() {
         }, onFailed = { toast("Unlock required: $it") })
     }
 
-    /** The server did not say which key it holds, so it can't be asked to remove this phone. [attempts] were pending before it was asked. */
-    private fun confirmUnpairUnchecked(account: PairedAccount, attempts: List<PendingPairing>) {
+    /** The check ended with [outcome], not with the key the server holds, so it can't be asked to remove this phone. [attempts] were pending before it. */
+    private fun confirmUnpairUnchecked(account: PairedAccount, attempts: List<PendingPairing>, outcome: PairingCheck.Outcome) {
         if (account !in store.accounts() || store.pending(account.id) != attempts) return toast(PAIRINGS_CHANGED)
         val key = runCatching { DeviceSigningKey.existingPublicKeyBase64(account.keyId) }.getOrElse { return toast(keyProblem(it)) }
         AlertDialog.Builder(this)
             .setTitle("Unpair Device")
-            .setMessage(branded(R.string.unpair_unchecked))
+            .setMessage(branded(outcome.unpairQuestion()))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Unpair") { _, _ ->
                 when {

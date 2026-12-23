@@ -8,10 +8,14 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.kysecurity.authenticator.BuildConfig
+import org.kysecurity.authenticator.R
 import org.kysecurity.authenticator.mfa.IncomingPush
 import org.kysecurity.authenticator.mfa.PushVectors
 import org.kysecurity.authenticator.pairing.PairingCheck.Outcome
+import org.w3c.dom.Element
+import java.io.File
 import java.io.IOException
+import javax.xml.parsers.DocumentBuilderFactory
 
 /** Settling pairings whose answers were lost, against a server that knows one key for each device. */
 class PairingCheckTest {
@@ -386,6 +390,64 @@ class PairingCheckTest {
         receive(sealed)
         assertTrue(check("dev-1") is Outcome.Confirmed)
         assertOneKey(key)
+    }
+
+    /** A string as in the resources, by its ID in [R.string]. */
+    private fun text(id: Int): String {
+        val name = R.string::class.java.fields.single { it.type == Int::class.javaPrimitiveType && it.getInt(null) == id }.name
+        val nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/res/values/strings.xml")).getElementsByTagName("string")
+        return (0 until nodes.length).map { nodes.item(it) as Element }.single { it.getAttribute("name") == name }.textContent
+    }
+
+    /** The ends of a check that leave open which key the server holds. */
+    private val unsettled = mapOf(
+        KeyAnswer.UNKNOWN to R.string.check_unclear, KeyAnswer.CLOCK_WRONG to R.string.check_clock_wrong, KeyAnswer.KEY_GONE to R.string.check_key_gone,
+    )
+
+    @Test fun anOldAndAPendingPairingAreToldApartByWhatTheServerSaid() {
+        paired()
+        unclear()
+        for ((said, message) in unsettled) {
+            var first = true
+            for (outcome in listOf(check { said }, check { if (first) KeyAnswer.NOT_HELD.also { first = false } else said })) {
+                assertEquals("$said", "Not confirmed yet" to message, outcome.notice())
+                // The old one may still work: nobody may read that the server refused it.
+                assertEquals("$said", R.string.unpair_unclear, outcome.unpairQuestion())
+            }
+        }
+        val refused = check { KeyAnswer.NOT_HELD }
+        assertEquals("Not confirmed yet" to R.string.check_not_paired_kept, refused.notice())
+        assertEquals(R.string.unpair_refused, refused.unpairQuestion())
+        assertNull(check { KeyAnswer.CANCELLED }.notice())
+        assertNull(check { KeyAnswer.HELD }.notice())
+
+        assertTrue("confirmed neither" in text(R.string.unpair_refused))
+        assertFalse("neither" in text(R.string.unpair_unclear))
+        assertTrue("The old or the new one may still work" in text(R.string.unpair_unclear))
+        for (id in listOf(R.string.unpair_refused, R.string.unpair_unclear)) assertTrue("unpairing removes both" in text(id))
+    }
+
+    @Test fun oneUnconfirmedPairingIsNeverToldAsTwo() {
+        unclear(userId = "user-1")
+        usePinnedPushKeys()
+        receive(sealed)
+        for ((said, message) in unsettled) assertEquals("$said", "Not confirmed yet" to message, check("dev-1") { said }.notice())
+        assertEquals("Not paired" to R.string.check_not_paired, check("dev-1") { KeyAnswer.NOT_HELD }.notice())
+        for (id in unsettled.values + R.string.check_not_paired) {
+            assertFalse(text(id), Regex("""\b(both|neither|old|new pairing|new one|one of)\b""").containsMatchIn(text(id)))
+        }
+    }
+
+    @Test fun oneStoredPairingIsNeverAskedAbout() {
+        paired()
+        assertEquals(emptyList<PairingCheck.Question>(), phone.check().questions(ID, "dev-a"))
+        // Another account's pending pairing does not change that, and its refusal says that the stored one stays.
+        unclear(userId = "user-1")
+        usePinnedPushKeys()
+        receive(sealed)
+        assertEquals(emptyList<PairingCheck.Question>(), phone.check().questions(ID, "dev-a"))
+        assertEquals("New pairing removed" to R.string.check_not_paired_other, check("dev-1") { KeyAnswer.NOT_HELD }.notice())
+        assertTrue("existing pairing was kept" in text(R.string.check_not_paired_other))
     }
 
     @Test fun aCheckLeavesOtherServersAlone() {

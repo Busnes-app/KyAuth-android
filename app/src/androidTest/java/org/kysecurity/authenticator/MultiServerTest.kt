@@ -167,12 +167,60 @@ class MultiServerTest {
         }
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun lastDialog(activity: MainActivity): AlertDialog =
+        (MainActivity::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }.get(activity) as Set<AlertDialog>).last()
+
+    @Test fun unpairingAfterAnUnclearCheckSaysThatEitherPairingMayWork() {
+        pending(b.serverUrl, b.id, "ub") // no push address, so the check ends as unclear without a prompt or a request
+        shown { activity, _ ->
+            call(activity, "unpairIdentity", PairedAccount::class.java to b)
+            val texts = texts(lastDialog(activity).window!!.decorView)
+            assertTrue(texts.toString(), texts.any { "not clear which pairing" in it && "The old or the new one may still work" in it })
+            assertTrue(texts.toString(), "Unpair" in texts && texts.none { "neither" in it })
+        }
+        assertEquals(listOf(a, b), PairingStore(context).accounts())
+        assertEquals(1, PairingStore(context).pending().size)
+    }
+
+    @Test fun eachEndOfACheckShowsItsOwnText() {
+        pending(b.serverUrl, b.id, "ub")
+        val attempts = PairingStore(context).pending(b.id) // as stored: with the device ID of the pairing it replaces
+        assertEquals(1, attempts.size)
+        shown { activity, _ ->
+            fun assertShown(vararg expected: String) {
+                val dialog = lastDialog(activity)
+                val texts = texts(dialog.window!!.decorView)
+                for (text in expected) assertTrue("$text: $texts", text in texts)
+                dialog.dismiss()
+            }
+            for ((outcome, title, notice, unpair) in listOf(
+                Shown(PairingCheck.Outcome.NotPaired(kept = true), "Not confirmed yet", R.string.check_not_paired_kept, R.string.unpair_refused),
+                Shown(PairingCheck.Outcome.Unclear, "Not confirmed yet", R.string.check_unclear, R.string.unpair_unclear),
+                Shown(PairingCheck.Outcome.ClockWrong, "Not confirmed yet", R.string.check_clock_wrong, R.string.unpair_unclear),
+                Shown(PairingCheck.Outcome.KeyGone, "Not confirmed yet", R.string.check_key_gone, R.string.unpair_unclear),
+                Shown(PairingCheck.Outcome.NotPaired(kept = false), "Not paired", R.string.check_not_paired, null),
+                Shown(PairingCheck.Outcome.NotPaired(kept = false, otherStays = true), "New pairing removed", R.string.check_not_paired_other, null),
+            )) {
+                call(activity, "showCheckOutcome", PairingCheck.Outcome::class.java to outcome)
+                assertShown(title, context.branded(notice))
+                if (unpair == null) continue
+                call(
+                    activity, "confirmUnpairUnchecked",
+                    PairedAccount::class.java to b, List::class.java to attempts, PairingCheck.Outcome::class.java to outcome,
+                )
+                assertShown("Unpair Device", context.branded(unpair))
+            }
+        }
+    }
+
+    private data class Shown(val outcome: PairingCheck.Outcome, val title: String, val notice: Int, val unpair: Int?)
+
     @Test fun replacingAnotherPersonIsAskedAndCancelChangesNothing() {
         shown { activity, _ ->
             fun ask(userId: String): AlertDialog {
                 call(activity, "showPairingConfirmation", QrPairing::class.java to QrPairing(b.serverUrl, pinCode = "123456", userId = userId))
-                @Suppress("UNCHECKED_CAST")
-                return (MainActivity::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }.get(activity) as Set<AlertDialog>).last()
+                return lastDialog(activity)
             }
             val before = PairingStore(context).state()
             val dialog = ask("uc")
