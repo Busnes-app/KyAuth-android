@@ -121,6 +121,7 @@ class SecurityWipeTest {
                 purpose = "login",
                 expiresAtEpochMs = System.currentTimeMillis() + 60_000,
                 pairingId = idA,
+                deviceId = "dev-a",
             ),
         )
         context.getSharedPreferences("app_lock", Context.MODE_PRIVATE).edit()
