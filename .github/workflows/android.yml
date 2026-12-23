@@ -142,7 +142,7 @@ jobs:
             # keyguard can interrupt the UI tests.
             until [ -f "$RUNNER_TEMP/prebuild.rc" ]; do sleep 5; done; cat "$RUNNER_TEMP/prebuild.log"; rc=$(cat "$RUNNER_TEMP/prebuild.rc"); [ "$rc" -eq 0 ] || exit "$rc"
             scripts/test-android.sh "$(adb get-serialno)" ${{ matrix.variant }}
-            # Repeats only the screenshots, once, and only if the emulator was lost.
+            # Repeats only the screenshots, once, and only if the emulator was lost; never after a crash or a wrong screen.
             scripts/capture-screenshots-ci.sh emulator-5554 ${{ matrix.variant }}
       # Keep passing and failing native counters alongside the complete device report.
       - if: always()
@@ -170,6 +170,7 @@ jobs:
             build/screenshots/*/*/*.png
             build/screenshots/*/index.html
             build/screenshots/*/gallery-summary.md
+            build/screenshots/*-failed/*/*.txt
           if-no-files-found: error
           retention-days: 14
       - name: Publish screen gallery summary
