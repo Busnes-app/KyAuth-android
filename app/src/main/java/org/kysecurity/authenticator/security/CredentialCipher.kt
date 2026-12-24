@@ -1,5 +1,6 @@
 package org.kysecurity.authenticator.security
 
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
@@ -42,41 +43,49 @@ interface CredentialPepper {
     fun mix(derived: ByteArray): ByteArray
 }
 
-object KeystoreCredentialPepper : CredentialPepper {
+/** The Keystore no longer holds the key that a PIN was set up with, so that PIN can't open anything. */
+class PepperGone(alias: String) : IllegalStateException("Keystore pepper key '$alias' not found")
+
+/** A Keystore HMAC key mixed into what a PIN derives, so the app's files alone don't allow guessing it. */
+sealed class KeystorePepper(private val alias: String, private val unlockedDeviceRequired: Boolean) : CredentialPepper {
     private var testSecret: SecretKey? = null
 
     fun setTestSecret(secret: SecretKey?) {
         testSecret = secret
     }
 
-    override fun mix(derived: ByteArray): ByteArray {
-        testSecret?.let { return hmac(it, derived) }
-        return keystoreHmac(PEPPER_KEY_ALIAS, derived)
-    }
+    override fun mix(derived: ByteArray): ByteArray = hmac(testSecret ?: keystoreKey(alias), derived)
 
     fun ensureExists() {
-        if (testSecret == null) {
-            createPepperKeyIfAbsent(PEPPER_KEY_ALIAS)
-        }
+        if (testSecret == null) createPepperKeyIfAbsent(alias, unlockedDeviceRequired)
+    }
+
+    fun delete() {
+        runCatching { KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(alias) }
     }
 }
 
-object KeystorePinPepper : CredentialPepper {
-    private var testSecret: SecretKey? = null
+object KeystoreCredentialPepper : KeystorePepper(PEPPER_KEY_ALIAS, unlockedDeviceRequired = true)
 
-    fun setTestSecret(secret: SecretKey?) {
-        testSecret = secret
-    }
+object KeystorePinPepper : KeystorePepper(PIN_PEPPER_KEY_ALIAS, unlockedDeviceRequired = true)
 
-    override fun mix(derived: ByteArray): ByteArray {
-        testSecret?.let { return hmac(it, derived) }
-        return keystoreHmac(PIN_PEPPER_KEY_ALIAS, derived)
-    }
+object LastingCredentialPepper : KeystorePepper("${PEPPER_KEY_ALIAS}_v2", unlockedDeviceRequired = false)
 
-    fun ensureExists() {
-        if (testSecret == null) {
-            createPepperKeyIfAbsent(PIN_PEPPER_KEY_ALIAS)
-        }
+object LastingPinPepper : KeystorePepper("${PIN_PEPPER_KEY_ALIAS}_v2", unlockedDeviceRequired = false)
+
+/**
+ * The two keys a PIN is set up with. [UNLOCKED_ONLY] work only while the phone is unlocked, so a locked
+ * phone helps nobody guess the PIN. But Android 12 to 14 delete such keys when the screen lock is
+ * removed, and refuse them after an unlock with a weaker biometric (`setUnlockedDeviceRequired`
+ * documents both, fixed in 15): the codes would be gone although the PIN is known. There, [LASTING].
+ */
+enum class PinPeppers(val pin: KeystorePepper, val credential: KeystorePepper) {
+    UNLOCKED_ONLY(KeystorePinPepper, KeystoreCredentialPepper),
+    LASTING(LastingPinPepper, LastingCredentialPepper),
+    ;
+
+    companion object {
+        fun forSdk(sdk: Int): PinPeppers = if (sdk >= Build.VERSION_CODES.VANILLA_ICE_CREAM) UNLOCKED_ONLY else LASTING
     }
 }
 
@@ -142,21 +151,16 @@ private fun hmac(key: SecretKey, data: ByteArray): ByteArray {
     return mac.doFinal(data)
 }
 
-private fun keystoreHmac(alias: String, data: ByteArray): ByteArray {
-    val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-    val secretKey = keyStore.getKey(alias, null) as? SecretKey
-        ?: throw IllegalStateException("Keystore pepper key '$alias' not found")
-    return hmac(secretKey, data)
-}
+private fun keystoreKey(alias: String): SecretKey =
+    KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.getKey(alias, null) as? SecretKey ?: throw PepperGone(alias)
 
-/** Unusable while the device is locked, so a stolen locked phone is no PIN-guessing oracle. */
-private fun createPepperKeyIfAbsent(alias: String) {
+private fun createPepperKeyIfAbsent(alias: String, unlockedDeviceRequired: Boolean) {
     val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
     if (keyStore.containsAlias(alias)) return
     KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, ANDROID_KEYSTORE).apply {
         init(
             KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-                .setUnlockedDeviceRequired(true)
+                .setUnlockedDeviceRequired(unlockedDeviceRequired)
                 .build(),
         )
     }.generateKey()

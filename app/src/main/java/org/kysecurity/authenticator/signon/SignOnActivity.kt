@@ -4,7 +4,6 @@ import android.accounts.AccountAuthenticatorResponse
 import android.accounts.AccountManager
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -20,6 +19,7 @@ import org.kysecurity.authenticator.pairing.DeviceSigningKey
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.parcelable
 import org.kysecurity.authenticator.security.VaultUnlockPrompt
+import org.kysecurity.authenticator.security.secureWindow
 
 /**
  * "App wants to sign in as alice". One biometric, one assertion, one token, delivered to the
@@ -35,9 +35,7 @@ class SignOnActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.ALLOW_SCREENSHOTS) {
-            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        }
+        secureWindow(window)
         // A forged or replayed launch has no nonce: learn nothing, touch nothing. The extra's
         // response only ever hears this error; the token goes to the one bound to the nonce.
         val handoff = PendingSignOn.take(intent.getStringExtra(EXTRA_REQUEST))

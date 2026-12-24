@@ -37,4 +37,11 @@ class DeviceRevokeClientTest {
             PairingEndpoint.deviceUrl("https://id.example.com/base", "d/1", "revoke").toString(),
         )
     }
+
+    @Test
+    fun aRefusedTimeIsToldApart() {
+        assertEquals(Outcome.CLOCK_WRONG, DeviceRevokeClient.outcome(400, """{"error":"stale_request"}"""))
+        assertEquals(Outcome.FAILED, DeviceRevokeClient.outcome(400, """{"error":"invalid_request"}"""))
+        assertEquals(Outcome.FAILED, DeviceRevokeClient.outcome(400, ""))
+    }
 }

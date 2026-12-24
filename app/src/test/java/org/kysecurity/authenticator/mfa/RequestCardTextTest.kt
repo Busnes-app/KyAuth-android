@@ -58,4 +58,14 @@ class RequestCardTextTest {
         assertEquals("Server: auth.example", details)
         assertFalse(details.contains("User"))
     }
+
+    @Test
+    fun theSystemPromptSaysWhatIsApproved() {
+        val signIn = challenge(username = "alice")
+        assertEquals("Approve sign-in match 42", RequestCardText.prompt(signIn, approve = true, "42"))
+        assertEquals("Deny sign-in request", RequestCardText.prompt(signIn, approve = false, ""))
+        val stepUp = signIn.copy(purpose = "step_up")
+        assertEquals("Approve sensitive action match 42", RequestCardText.prompt(stepUp, approve = true, "42"))
+        assertEquals("Deny sensitive action request", RequestCardText.prompt(stepUp, approve = false, ""))
+    }
 }

@@ -5,6 +5,8 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Required by Window.setHideOverlayWindows(), which throws SecurityException without it. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- The QR scanner's portrait activity must not restrict device availability. -->
     <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
     <!-- Package visibility: without this the sign-on caller pin cannot see KyPost on SDK 30+. -->
@@ -30,7 +32,8 @@
             android:value="${kyChannel}" />
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

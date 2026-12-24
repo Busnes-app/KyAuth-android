@@ -2,6 +2,7 @@ package org.kysecurity.authenticator.security
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import java.util.Base64
 import javax.crypto.Cipher
 import org.json.JSONObject
@@ -26,6 +27,9 @@ object AppLockManager {
     private const val KEY_VAULT_SALT = "vault_salt"
     private const val KEY_WRAPPED_VAULT_KEY = "wrapped_vault_key"
     private const val KEY_PIN_ENABLED = "pin_enabled"
+
+    /** Which [PinPeppers] the stored PIN was set up with; absent in builds that had only the first pair. */
+    private const val KEY_PIN_PEPPERS = "pin_peppers"
     private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
     private const val KEY_RETRY_AFTER_EPOCH_SEC = "retry_after_epoch_sec"
 
@@ -81,6 +85,16 @@ object AppLockManager {
     fun hasPinSet(context: Context): Boolean =
         getPrefs(context).getString(KEY_PIN_HASH, null) != null
 
+    private fun pinPeppers(context: Context): PinPeppers =
+        getPrefs(context).getString(KEY_PIN_PEPPERS, null)?.let(PinPeppers::valueOf) ?: PinPeppers.UNLOCKED_ONLY
+
+    /**
+     * Whether Android would delete the keys behind the PIN together with the screen lock. Only the PIN
+     * itself can move them: the next unlock with it does, or setting it again.
+     */
+    fun pinNeedsRenewal(context: Context, sdk: Int = Build.VERSION.SDK_INT): Boolean =
+        hasPinSet(context) && pinPeppers(context) != PinPeppers.LASTING && PinPeppers.forSdk(sdk) == PinPeppers.LASTING
+
     fun getFailureState(context: Context): PinFailureState {
         val prefs = getPrefs(context)
         return PinFailureState(
@@ -105,31 +119,33 @@ object AppLockManager {
      * Sets or changes the local PIN. Derives keys, wraps the vault key, and stores salt/hash.
      */
     @Synchronized
-    fun setupPin(context: Context, pin: String) {
+    fun setupPin(context: Context, pin: String, sdk: Int = Build.VERSION.SDK_INT) {
         val validation = PinPolicy.validate(pin)
         require(validation is PinPolicy.ValidationResult.Valid) {
             (validation as PinPolicy.ValidationResult.Error).message
         }
         check(isUnlocked) { "Unlock ${BuildConfig.BRAND_NAME} before setting a PIN" }
 
-        KeystoreCredentialPepper.ensureExists()
-        KeystorePinPepper.ensureExists()
+        val peppers = PinPeppers.forSdk(sdk)
+        peppers.credential.ensureExists()
+        peppers.pin.ensureExists()
 
         val pinSalt = CredentialCipher.generateRandomSalt()
         val vaultSalt = CredentialCipher.generateRandomSalt()
-        val pinHash = CredentialCipher.hashPinForStorage(pin, pinSalt)
+        val pinHash = CredentialCipher.hashPinForStorage(pin, pinSalt, peppers.pin)
 
         val vaultKey = checkNotNull(activeVaultKey) { "No vault key to protect with a PIN" }
-        val wrapped = CredentialCipher.wrap(vaultKey, CredentialCipher.deriveKey(pin, vaultSalt))
+        val wrapped = CredentialCipher.wrap(vaultKey, CredentialCipher.deriveKey(pin, vaultSalt, peppers.credential))
 
         val prefs = getPrefs(context)
-        val previous = listOf(KEY_PIN_HASH, KEY_PIN_SALT, KEY_VAULT_SALT, KEY_WRAPPED_VAULT_KEY).associateWith { prefs.getString(it, null) }
+        val previous = listOf(KEY_PIN_HASH, KEY_PIN_SALT, KEY_VAULT_SALT, KEY_WRAPPED_VAULT_KEY, KEY_PIN_PEPPERS).associateWith { prefs.getString(it, null) }
         val wasEnabled = prefs.getBoolean(KEY_PIN_ENABLED, false)
         val editor = prefs.edit()
             .putString(KEY_PIN_HASH, pinHash)
             .putString(KEY_PIN_SALT, Base64.getEncoder().encodeToString(pinSalt))
             .putString(KEY_VAULT_SALT, Base64.getEncoder().encodeToString(vaultSalt))
             .putString(KEY_WRAPPED_VAULT_KEY, wrapped.serialize())
+            .putString(KEY_PIN_PEPPERS, peppers.name)
             .putBoolean(KEY_PIN_ENABLED, true)
 
         if (!editor.commit()) {
@@ -138,6 +154,11 @@ object AppLockManager {
             error("storage error")
         }
         clearFailureState(context)
+        // Only now does nothing stored need the other pair; a v0.1 vault key not yet moved still needs its credential key.
+        for (unused in PinPeppers.entries - peppers) {
+            unused.pin.delete()
+            if (!hasLegacyWrapping(context)) unused.credential.delete()
+        }
     }
 
     fun setPinEnabled(context: Context, enabled: Boolean) {
@@ -188,6 +209,7 @@ object AppLockManager {
         context: Context,
         pin: String,
         nowEpochSeconds: Long = System.currentTimeMillis() / 1000,
+        sdk: Int = Build.VERSION.SDK_INT,
     ): Boolean {
         val state = getFailureState(context)
         if (!PinFailurePolicy.mayTry(state, nowEpochSeconds)) {
@@ -200,8 +222,9 @@ object AppLockManager {
         val vaultSaltB64 = prefs.getString(KEY_VAULT_SALT, null) ?: return false
         val wrappedB64 = prefs.getString(KEY_WRAPPED_VAULT_KEY, null) ?: return false
 
+        val peppers = pinPeppers(context)
         val pinSalt = Base64.getDecoder().decode(pinSaltB64)
-        val candidateHash = CredentialCipher.hashPinForStorage(pin, pinSalt)
+        val candidateHash = CredentialCipher.hashPinForStorage(pin, pinSalt, peppers.pin)
 
         if (candidateHash != storedHash) {
             val newState = PinFailurePolicy.registerFailure(state, nowEpochSeconds)
@@ -215,12 +238,14 @@ object AppLockManager {
 
         val vaultKey = runCatching {
             val wrapped = WrappedSecret.deserialize(wrappedB64) ?: return false
-            CredentialCipher.unwrap(wrapped, CredentialCipher.deriveKey(pin, Base64.getDecoder().decode(vaultSaltB64)))
-        }.getOrNull() ?: return false
+            CredentialCipher.unwrap(wrapped, CredentialCipher.deriveKey(pin, Base64.getDecoder().decode(vaultSaltB64), peppers.credential))
+        }.getOrElse { if (it is PepperGone) throw it else return false }
 
         clearFailureState(context)
-        persistWrappedKeys(context, vaultKey)
+        // The copy for the fingerprint or screen lock. Without a screen lock it can't be made, and the PIN must still open the vault.
+        runCatching { persistWrappedKeys(context, vaultKey) }
         adopt(vaultKey)
+        if (pinNeedsRenewal(context, sdk)) runCatching { setupPin(context, pin, sdk) }
         return true
     }
 

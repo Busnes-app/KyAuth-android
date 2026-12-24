@@ -28,7 +28,7 @@ object VaultKek {
 
     /** Raised when the device has no secure lock screen, so no key can be authentication-bound. */
     class NoSecureLockScreen(cause: Throwable?) :
-        IllegalStateException("${BuildConfig.BRAND_NAME} needs a device screen lock to protect the vault key.", cause)
+        IllegalStateException("This phone has no screen lock. Set one in Android's settings first: ${BuildConfig.BRAND_NAME} needs it to protect your codes.", cause)
 
     fun hasWrappingKey(): Boolean = runCatching { keyStore().containsAlias(ALIAS) }.getOrDefault(false)
 

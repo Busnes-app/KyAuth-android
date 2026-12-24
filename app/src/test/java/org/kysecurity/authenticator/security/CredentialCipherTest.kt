@@ -53,4 +53,11 @@ class CredentialCipherTest {
 
         assertArrayEquals(vaultKey, CredentialCipher.unwrap(wrapped, CredentialCipher.deriveLegacyWrapKey(salt, testPepper)))
     }
+
+    // Android 12 to 14 delete keys that need an unlocked phone together with the screen lock.
+    @Test
+    fun onlyAndroid15AndLaterTiePinKeysToTheUnlockedPhone() {
+        for (sdk in 31..34) assertEquals("API $sdk", PinPeppers.LASTING, PinPeppers.forSdk(sdk))
+        for (sdk in 35..37) assertEquals("API $sdk", PinPeppers.UNLOCKED_ONLY, PinPeppers.forSdk(sdk))
+    }
 }

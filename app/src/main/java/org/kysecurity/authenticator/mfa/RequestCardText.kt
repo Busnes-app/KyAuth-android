@@ -18,6 +18,12 @@ object RequestCardText {
     fun expiry(secondsRemaining: Long): String =
         if (secondsRemaining <= 0) "Expired" else "Expires in ${secondsRemaining / 60}:${(secondsRemaining % 60).toString().padStart(2, '0')}"
 
+    private fun what(challenge: MfaChallenge) = if (challenge.purpose == "step_up") "sensitive action" else "sign-in"
+
+    /** What the system prompt asks to confirm; [details] stand below it. */
+    fun prompt(challenge: MfaChallenge, approve: Boolean, digits: String): String =
+        if (approve) "Approve ${what(challenge)} match $digits" else "Deny ${what(challenge)} request"
+
     /** The account and server lines above the countdown. */
     fun details(challenge: MfaChallenge, pairedUsername: String?): String =
         listOfNotNull(account(challenge, pairedUsername)?.let { "Account: $it" }, "Server: ${server(challenge.serverUrl)}")
