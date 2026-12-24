@@ -2,6 +2,7 @@ package org.kysecurity.authenticator.security
 
 import android.app.NotificationManager
 import android.content.Context
+import org.kysecurity.authenticator.mfa.MfaPushChallengeStore
 import org.kysecurity.authenticator.pairing.ChannelPush
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PairingStore
@@ -86,6 +87,27 @@ object SecurityWipe {
         clearPrefs(context, "push")
         clearPrefs(context, "mfa_push_challenge")
         runCatching { context.getSystemService(NotificationManager::class.java).cancelAll() }
+    }
+
+    /**
+     * Ends what removed pairings left behind, once each is gone from [PairingStore]: also one the app was
+     * stopped in, at the next start. Their keys are deleted by `PairingAttempt.cleanUp`.
+     */
+    fun finishRemovals(context: Context) = PairingStore(context).finishRemovals { id ->
+        val pairings = PairingStore(context).accounts()
+        if (pairings.none { it.id == id }) PushStore(context).forgetRegistration(id)
+        forgetUnused(context, id)
+        runCatching { org.kysecurity.authenticator.signon.KyIdentityAccount.sync(context, pairings) }
+    }
+
+    /** Ends what pairing [id] leaves behind once nothing, stored or pending, uses it: its request, UnifiedPush instance and push state. */
+    fun forgetUnused(context: Context, id: String) {
+        val store = PairingStore(context)
+        if (store.accounts().any { it.id == id } || store.pending(id).isNotEmpty()) return
+        runCatching { UnifiedPushRegistrar.unregister(context, id) }
+        MfaPushChallengeStore(context).clear(id)
+        PushStore(context).forget(id) // throws if it stays stored, so that the next start tries again
+        if (store.accounts().isEmpty() && store.pending().isEmpty()) clearPush(context)
     }
 
     /**

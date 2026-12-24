@@ -110,6 +110,99 @@ class MultiServerTest {
         }
     }
 
+    private fun askToUnpairHereOnly(activity: MainActivity) = call(
+        activity, "confirmUnpairHereOnly",
+        DeviceRevokeClient.Outcome::class.java to DeviceRevokeClient.Outcome.FAILED,
+        PairedAccount::class.java to b, String::class.java to null,
+    )
+
+    private fun setUnlocked(value: Boolean) =
+        AppLockManager::class.java.getDeclaredField("isUnlocked").apply { isAccessible = true }.set(AppLockManager, value)
+
+    @Test fun removingAPairingTheServerKeepsNeedsTheUnlockedApp() {
+        pending(b.serverUrl, b.id, "ub")
+        val attempts = PairingStore(context).pending(b.id)
+        val askUnchecked = { activity: MainActivity ->
+            call(
+                activity, "confirmUnpairUnchecked",
+                PairedAccount::class.java to b, List::class.java to attempts, PairingCheck.Outcome::class.java to PairingCheck.Outcome.Unclear,
+            )
+        }
+        val idle = InstrumentationRegistry.getInstrumentation()::waitForIdleSync // a dialog acts and closes in later messages
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            for (ask in listOf(::askToUnpairHereOnly, askUnchecked)) {
+                scenario.onActivity {
+                    setUnlocked(false) // the answer came after the app was locked
+                    ask(it)
+                    assertEquals(0, dialogs(it).size)
+                    setUnlocked(true)
+                    ask(it)
+                    setUnlocked(false)
+                    lastDialog(it).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                }
+                idle()
+                assertEquals(listOf(a, b), PairingStore(context).accounts())
+                scenario.onActivity { assertEquals(0, dialogs(it).size) }
+            }
+            // The same tap in the unlocked app removes it.
+            scenario.onActivity {
+                PairingStore(context).dropPending(attempts.map { pending -> pending.keyId })
+                setUnlocked(true)
+                askToUnpairHereOnly(it)
+                lastDialog(it).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            }
+            idle()
+            assertEquals(listOf(a), PairingStore(context).accounts())
+        }
+    }
+
+    @Test fun anUnpairTheAppWasStoppedInEndsAtTheNextStart() {
+        val keyed = b.copy(repairedKeyId = "multi-server-test-stopped")
+        PairingStore(context).save(keyed)
+        makeTestDeviceKey(keyed.keyId)
+        try {
+            PushStore(context).newFcmKeys(b.id)
+            PushStore(context).newFcmKeys(a.id)
+            PairingStore(context).remove(b.id)
+            assertNotNull(DeviceSigningKey.existingPublicKeyBase64(keyed.keyId)) // stopped right here
+            shown { _, _ -> }
+            assertNull(DeviceSigningKey.existingPublicKeyBase64(keyed.keyId))
+            assertNull(PushStore(context).fcmKeys(b.id))
+            assertNotNull(PushStore(context).fcmKeys(a.id))
+            assertEquals(listOf(a), PairingStore(context).accounts())
+        } finally {
+            DeviceSigningKey.deleteKey(keyed.keyId)
+        }
+    }
+
+    @Test fun anExpiredRequestLeavesANewerOneStored() {
+        shown { activity, _ ->
+            MfaPushChallengeStore(context).save(challenge(b, "newer", 60_000))
+            MainActivity::class.java.getDeclaredField("pendingChallenge").apply { isAccessible = true }.set(activity, challenge(b, "older", -1))
+            call(activity, "renderContent")
+            assertEquals("newer", MfaPushChallengeStore(context).load(b.id)?.challengeId)
+        }
+    }
+
+    @Test fun thePinSwitchGoesBackOnWhenOnlyThePinOpensTheCodes() {
+        org.junit.Assume.assumeFalse(context.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure)
+        AppLockManager.setupPin(context, "849204")
+        try {
+            shown { activity, _ ->
+                open(activity, MainActivity.Tab.SETTINGS)
+                fun switch(view: View): android.widget.Switch? = view as? android.widget.Switch
+                    ?: (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { switch(group.getChildAt(it)) } }
+                switch(activity.window.decorView)!!.isChecked = false
+                assertTrue(switch(activity.window.decorView)!!.isChecked)
+                val texts = texts(lastDialog(activity).window!!.decorView)
+                assertTrue(texts.toString(), "PIN stays on" in texts && texts.any { "screen lock" in it })
+            }
+            assertTrue(AppLockManager.isPinEnabled(context))
+        } finally {
+            context.getSharedPreferences("app_lock", Context.MODE_PRIVATE).edit().clear().commit()
+        }
+    }
+
     @Test fun aLateUnpairAnswerKeepsAPairingReplacedMeanwhile() {
         PairingStore(context).save(b.copy(repairedKeyId = "k2")) // re-paired: the same id and device id, another key
         shown { activity, _ ->
@@ -168,8 +261,10 @@ class MultiServerTest {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun lastDialog(activity: MainActivity): AlertDialog =
-        (MainActivity::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }.get(activity) as Set<AlertDialog>).last()
+    private fun dialogs(activity: MainActivity) =
+        MainActivity::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }.get(activity) as Set<AlertDialog>
+
+    private fun lastDialog(activity: MainActivity): AlertDialog = dialogs(activity).last()
 
     @Test fun unpairingAfterAnUnclearCheckSaysThatEitherPairingMayWork() {
         pending(b.serverUrl, b.id, "ub") // no push address, so the check ends as unclear without a prompt or a request

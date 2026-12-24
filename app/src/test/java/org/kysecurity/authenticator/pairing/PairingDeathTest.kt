@@ -236,6 +236,42 @@ class PairingDeathTest {
         assertEquals(!BuildConfig.HAS_FCM, restarted.died().started().push().refreshPending(ID))
     }
 
+    /** Stopped anywhere, an unpair leaves the whole pairing or nothing of it: never a pairing without its key. */
+    @Test fun duringAnUnpair() {
+        val writes = unpairing { true }
+        assertTrue(writes >= 3) // so the hooks are in place
+        for (bad in 1..writes) {
+            unpairing { it != bad }
+            unpairing { it < bad }
+        }
+    }
+
+    private fun unpairing(reachesFile: (Int) -> Boolean): Int {
+        fresh { register() }
+        val whole = phone.working(A)
+        var writes = 0
+        val deaths = mutableListOf(phone.died())
+        val now: () -> Unit = { deaths += phone.died() }
+        for (prefs in listOf(phone.pairingPrefs, phone.pushPrefs)) {
+            prefs.reachesFile = { reachesFile(++writes) }
+            prefs.onCommit = now
+        }
+        phone.onDelete = { now(); true }
+        val done = runCatching { phone.unpair(ID) }.isSuccess
+        phone.onDelete = { true }
+        assertEquals(done, phone.store.accounts().isEmpty())
+        for ((step, dead) in (deaths + phone.died()).withIndex()) {
+            val again = dead.started()
+            if (again.store.accounts().isNotEmpty()) {
+                assertEquals("step $step", whole, again.working(A))
+            } else {
+                assertTrue("step $step", again.keystore.isEmpty())
+                assertTrue("step $step: ${again.pushPrefs.all.keys}", again.push().ids().isEmpty())
+            }
+        }
+        return writes
+    }
+
     @Test fun whileThePersonRemovesAPendingPairing() {
         dieEverywhere("removed", { register(); register("v", arrived = false, answered = false) }) {
             phone.store.dropPending(phone.store.pending().map { it.keyId })

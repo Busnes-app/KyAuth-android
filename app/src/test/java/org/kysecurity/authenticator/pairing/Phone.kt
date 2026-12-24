@@ -17,7 +17,19 @@ internal class Phone(
     fun attempt() = PairingAttempt(store, push(), this)
     fun check() = PairingCheck(store, push(), this)
     fun died() = Phone(pairingPrefs.copy(), pushPrefs.copy(), LinkedHashMap(keystore))
-    fun started() = apply { attempt().cleanUp() }
+    /** As `MainActivity.finishRemovals` does it. */
+    fun started() = apply {
+        runCatching { store.finishRemovals { id -> if (store.accounts().none { it.id == id }) push().forget(id) } }
+        attempt().cleanUp()
+    }
+
+    /** As `MainActivity.finishUnpair` does it. */
+    fun unpair(id: String) {
+        val key = store.accounts().single { it.id == id }.keyId
+        store.remove(id)
+        deleteKey(key)
+        started()
+    }
 
     override fun regenerate(keyId: String, challenge: ByteArray): GeneratedDeviceKey {
         keystore.remove(keyId)

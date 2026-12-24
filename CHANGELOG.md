@@ -24,7 +24,8 @@
 - On Android 12 to 14 the PIN keeps working after the phone's screen lock is removed. An existing PIN is updated the next time you
   unlock with it. If you use your fingerprint, the app asks you to set the PIN again.
 - The PIN also opens the app on a phone without a screen lock, and the app says that a screen lock should be set.
-- Android's confirmation names the action, the account and the server.
+  It can be switched off only while your fingerprint or screen lock can open the codes too.
+- Android's confirmation names the action, the account and the server, also when a suite app signs in.
 - Other apps' floating windows are hidden while the app is open, and no app data moves to a new phone during setup.
 
 ## 0.6.2 — 2026-12-14

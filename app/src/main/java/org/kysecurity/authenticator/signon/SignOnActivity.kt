@@ -14,6 +14,7 @@ import java.util.UUID
 import org.kysecurity.authenticator.BuildConfig
 import org.kysecurity.authenticator.R
 import org.kysecurity.authenticator.ThemeManager
+import org.kysecurity.authenticator.mfa.RequestCardText
 import org.kysecurity.authenticator.pairing.DeviceKeyGone
 import org.kysecurity.authenticator.pairing.DeviceSigningKey
 import org.kysecurity.authenticator.pairing.PairingStore
@@ -112,6 +113,7 @@ class SignOnActivity : AppCompatActivity() {
             activity = this,
             subtitle = getString(R.string.signon_biometric_subtitle, request.caller.label),
             signature = signature,
+            description = RequestCardText.details(request.paired.username ?: request.paired.userId, request.paired.serverUrl),
             onAuthenticated = { authed -> signAndRedeem(request, authed) },
             onFailed = { fail(AccountManager.ERROR_CODE_CANCELED, "Authentication was cancelled") },
         )

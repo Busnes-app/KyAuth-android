@@ -86,3 +86,85 @@ class PinKeysTest {
         const val PIN = "849204"
     }
 }
+
+/** The screen lock is really removed here, which ends the key behind the fingerprint. */
+@RunWith(AndroidJUnit4::class)
+class ScreenLockRemovedTest {
+    @get:org.junit.Rule val screenLock = org.kysecurity.authenticator.SecureLockScreen()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val key = ByteArray(32) { 7 }
+
+    @Before fun setup() {
+        org.junit.Assume.assumeTrue(screenLock.setHere)
+        reset()
+        AppLockManager::class.java.getDeclaredField("activeVaultKey").apply { isAccessible = true }.set(AppLockManager, key.copyOf())
+        AppLockManager::class.java.getDeclaredField("isUnlocked").apply { isAccessible = true }.set(AppLockManager, true)
+        AppLockManager.setupPin(context, PIN, sdk = 34)
+        VaultKek.wrap(key)
+    }
+
+    @After fun reset() {
+        AppLockManager.lock()
+        context.getSharedPreferences("app_lock", Context.MODE_PRIVATE).edit().clear().commit()
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.let { store ->
+            listOf("kyauth_credential_pepper_v2", "kyauth_pin_pepper_v2").forEach(store::deleteEntry)
+        }
+        VaultKek.delete()
+    }
+
+    private fun opensWithPin(): Boolean {
+        AppLockManager.lock()
+        return AppLockManager.unlockWithPin(context, PIN, sdk = 34).also { if (it) assertArrayEquals(key, AppLockManager.getVaultKey()) }
+    }
+
+    @Test fun aKeyThatDiedWithTheScreenLockIsNeverWrappedUnder() {
+        val before = publicKey()
+        screenLock.remove()
+        assertThrows(VaultKek.NoSecureLockScreen::class.java) { VaultKek.wrap(key) }
+        screenLock.set()
+        VaultKek.wrap(key)
+        assertFalse(before.contentEquals(publicKey()))
+        VaultKek.unwrapCipher() // throws for a dead key
+        val after = publicKey()
+        VaultKek.wrap(key)
+        assertArrayEquals(after, publicKey()) // a working key stays
+    }
+
+    @Test fun theLastKeyToTheCodesCannotBeSwitchedOff() {
+        screenLock.remove()
+        assertTrue(opensWithPin())
+        assertThrows(IllegalStateException::class.java) { AppLockManager.disablePin(context) }
+        assertTrue(AppLockManager.isPinEnabled(context))
+        assertTrue(opensWithPin())
+
+        screenLock.set()
+        AppLockManager.disablePin(context)
+        assertFalse(AppLockManager.isPinEnabled(context))
+        VaultKek.unwrapCipher()
+    }
+
+    @Test fun thePinIsNotSwitchedOffWhileLocked() {
+        AppLockManager.lock()
+        assertThrows(IllegalStateException::class.java) { AppLockManager.disablePin(context) }
+        assertTrue(AppLockManager.isPinEnabled(context))
+    }
+
+    @Test fun anOlderPinMustBeSetAgainToBeSwitchedOn() {
+        AppLockManager.setupPin(context, PIN, sdk = 35)
+        AppLockManager.disablePin(context)
+        assertThrows(IllegalStateException::class.java) { AppLockManager.enablePin(context, sdk = 34) }
+        assertFalse(AppLockManager.isPinEnabled(context))
+        AppLockManager.setupPin(context, PIN, sdk = 34)
+        AppLockManager.disablePin(context)
+        AppLockManager.enablePin(context, sdk = 34)
+        assertTrue(AppLockManager.isPinEnabled(context))
+    }
+
+    private fun publicKey(): ByteArray =
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getCertificate("kyauth_vault_kek").publicKey.encoded
+
+    private companion object {
+        const val PIN = "849204"
+    }
+}

@@ -26,6 +26,9 @@ object RequestCardText {
 
     /** The account and server lines above the countdown. */
     fun details(challenge: MfaChallenge, pairedUsername: String?): String =
-        listOfNotNull(account(challenge, pairedUsername)?.let { "Account: $it" }, "Server: ${server(challenge.serverUrl)}")
-            .joinToString("\n")
+        details(account(challenge, pairedUsername), challenge.serverUrl)
+
+    /** The same two lines for a suite app's sign-in, which has no request. */
+    fun details(account: String?, serverUrl: String): String =
+        listOfNotNull(account?.let { "Account: $it" }, "Server: ${server(serverUrl)}").joinToString("\n")
 }

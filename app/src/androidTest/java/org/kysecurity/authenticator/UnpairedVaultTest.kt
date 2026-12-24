@@ -119,7 +119,7 @@ class UnpairedVaultTest {
         PairingStore(context).save(PairedAccount("https://example.test", "fixture-device", "Fixture"))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                MainActivity::class.java.getDeclaredMethod("clearPairing").apply { isAccessible = true }.invoke(activity)
+                unpaired(activity)
                 val shown = texts(activity.window.decorView)
                 assertTrue(shown.contains(activity.getString(R.string.unlock_your_vault)))
                 assertTrue(shown.contains(activity.getString(R.string.unlock_unpaired)))

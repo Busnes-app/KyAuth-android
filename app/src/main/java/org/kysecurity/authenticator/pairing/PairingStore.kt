@@ -167,13 +167,14 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
     }
 
     /** One commit for [paired], [pending] and the keys neither uses any more, or an exception with everything as it was. */
-    private fun store(paired: List<PairedAccount>, pending: List<PendingPairing>, unused: Collection<String>, takenId: String? = null) {
-        val previous = listOf(PAIRINGS, PENDING, UNUSED_KEYS, NEXT_ID).associateWith { preferences.getString(it, null) }
+    private fun store(paired: List<PairedAccount>, pending: List<PendingPairing>, unused: Collection<String>, takenId: String? = null, removedId: String? = null) {
+        val previous = listOf(PAIRINGS, PENDING, UNUSED_KEYS, NEXT_ID, REMOVED).associateWith { preferences.getString(it, null) }
         val live = paired.map { it.keyId } + pending.map { it.keyId }
         val edit = preferences.edit()
             .putString(PAIRINGS, encode(paired))
             .putString(PENDING, PendingPairing.encode(pending))
             .putString(UNUSED_KEYS, JSONArray((unusedKeys() + accounts().map { it.keyId } + unused).distinct() - live.toSet()).toString())
+        if (removedId != null) edit.putString(REMOVED, JSONArray((removals() + removedId).distinct()).toString())
         if (takenId != null && previous[NEXT_ID] == takenId) edit.remove(NEXT_ID)
         if (!edit.commit()) {
             // A failed commit still changed the prefs in memory; the file has the old state.
@@ -211,24 +212,31 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
         preferences.edit().putString(UNUSED_KEYS, JSONArray(keyIds).toString()).commit()
 
     /**
-     * Removes [id] with the pending pairings of its device; one for another device there stays.
-     * [deleteUnusedKeys] deletes the keys if the caller could not. Its push credentials stay staged to
-     * its server, so another server never reuses them.
+     * Removes [id] with the pending pairings of its device; one for another device there stays. One commit,
+     * before anything else is deleted: [deleteUnusedKeys] then deletes the keys and [finishRemovals] ends the
+     * rest, also after a stop in between. Throws, with the pairing as it was, when that commit fails. Its push
+     * credentials stay staged to its server, so another server never reuses them.
      */
     fun remove(id: String): Unit = synchronized(LOCK) {
         val (removed, kept) = accounts().partition { it.id == id }
         removed.forEach { stage(it.id, it.serverUrl) }
         val (dropped, waiting) = pending().partition { p -> p.id == id && removed.any { it.deviceId == p.deviceId } }
-        preferences.edit()
-            .putString(PAIRINGS, encode(kept))
-            .putString(PENDING, PendingPairing.encode(waiting))
-            .putString(UNUSED_KEYS, JSONArray((unusedKeys() + (removed.map { it.keyId } + dropped.map { it.keyId })).distinct()).toString())
-            .commit()
+        store(kept, waiting, dropped.map { it.keyId }, removedId = id.takeIf { removed.isNotEmpty() })
     }
+
+    /** Calls [finish] for each removed pairing until it once came to its end. */
+    fun finishRemovals(finish: (id: String) -> Unit) {
+        val ids = removals().ifEmpty { return }
+        ids.forEach(finish) // without LOCK: it reads PushStore, whose own lock is taken before this one
+        synchronized(LOCK) { preferences.edit().putString(REMOVED, JSONArray(removals() - ids.toSet()).toString()).commit() }
+    }
+
+    private fun removals(): List<String> =
+        JSONArray(preferences.getString(REMOVED, null) ?: "[]").let { values -> List(values.length(), values::getString) }
 
     /** Removes every pairing. Callers have unregistered every push instance first (`SecurityWipe.clearPush`). */
     fun clear(): Unit = synchronized(LOCK) {
-        preferences.edit().remove(PAIRINGS).remove(STAGED).remove(PENDING).apply { LEGACY_KEYS.forEach { remove(it) } }
+        preferences.edit().remove(PAIRINGS).remove(STAGED).remove(PENDING).remove(REMOVED).apply { LEGACY_KEYS.forEach { remove(it) } }
             .commit()
     }
 
@@ -271,8 +279,9 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
         private const val NEXT_ID = "next_id"
         private const val STAGED = "staged_origins"
         private const val UNUSED_KEYS = "unused_keys"
+        private const val REMOVED = "removed_pairings"
         private const val PENDING = "pending_pairings"
-        private const val NOT_SAVED = "The pairing could not be saved on this phone."
+        private const val NOT_SAVED = "The change could not be saved on this phone."
         private const val UNKNOWN_ORIGIN = "unknown"
         private val LEGACY_KEYS = listOf(
             "server_url", "device_id", "device_name", "username", "user_id", "can_sign_on",
