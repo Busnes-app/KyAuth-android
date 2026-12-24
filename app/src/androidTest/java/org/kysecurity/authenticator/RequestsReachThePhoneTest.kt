@@ -140,12 +140,18 @@ class RequestsReachThePhoneTest {
         val title = context.getString(R.string.notifications_off_title)
         shown { assertFalse(title in settings(it)) }
         NotificationAccess.shown = { false }
+        unlock() // closing a window locks the app
         shown { activity ->
             val texts = settings(activity)
             assertTrue(texts.toString(), title in texts && context.getString(R.string.notifications_allow) in texts)
         }
         PairingStore(context).clear()
-        shown { assertFalse(title in settings(it)) } // no server can ask an unpaired phone
+        unlock()
+        shown { activity ->
+            context.getSharedPreferences("app_lock", Context.MODE_PRIVATE).edit().putBoolean("local_use", true).commit()
+            val texts = settings(activity)
+            assertTrue(texts.toString(), "Appearance" in texts && title !in texts)
+        } // no server can ask an unpaired phone
     }
 
     // --- push address
@@ -163,6 +169,7 @@ class RequestsReachThePhoneTest {
         val push = PushStore(context)
         push.markRegistered(paired.id, PushCredential(PushCredential.FCM, "old"))
         fun startsWith(token: String): Boolean {
+            unlock() // closing a window locks the app
             MainActivity.liveFcmCredential = { Result.success(PushCredential(PushCredential.FCM, token)) }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val deadline = android.os.SystemClock.elapsedRealtime() + 3_000

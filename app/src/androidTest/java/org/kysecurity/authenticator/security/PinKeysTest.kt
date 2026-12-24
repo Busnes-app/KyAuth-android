@@ -75,9 +75,11 @@ class PinKeysTest {
 
     @Test fun aDeletedKeyIsToldApartFromAWrongPin() {
         AppLockManager.setupPin(context, PIN, sdk = 35)
-        old.forEach(keyStore()::deleteEntry)
-        assertThrows(PepperGone::class.java) { opens(sdk = 34) }
-        assertTrue(AppLockManager.getFailureState(context).failedAttempts == 0) // nor does it count towards the wipe
+        for (alias in old) { // first the one for the vault key, while the PIN itself can still be checked
+            keyStore().deleteEntry(alias)
+            assertThrows(alias, PepperGone::class.java) { opens(sdk = 34) }
+            assertTrue(AppLockManager.getFailureState(context).failedAttempts == 0) // nor does it count towards the wipe
+        }
     }
 
     private companion object {
