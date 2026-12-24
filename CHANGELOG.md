@@ -20,7 +20,7 @@
 - The lock screen scrolls and stays above the keyboard. A sign-in request no longer hides the PIN, and one that was already
   answered or has expired leaves the screen when you try to answer it.
 - If the server does not confirm an unpair, the phone stays paired. You can try again, or remove the pairing from this phone only.
-  A wrong clock has its own message.
+  A wrong clock has its own message. If the server had already removed this phone, the unpairing simply finishes.
 - On Android 12 to 14 the PIN keeps working after the phone's screen lock is removed. An existing PIN is updated the next time you
   unlock with it. If you use your fingerprint, the app asks you to set the PIN again.
 - The PIN also opens the app on a phone without a screen lock, and the app says that a screen lock should be set.

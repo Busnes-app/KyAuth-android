@@ -336,12 +336,17 @@ class RequestsReachThePhoneTest {
     }
 
     @Test fun aConfirmedUnpairNeedsNoSecondQuestion() {
-        makeTestDeviceKey(paired.keyId)
-        shown { activity ->
-            revoked(activity, DeviceRevokeClient.Outcome.REVOKED)
-            assertTrue(dialogs(activity).isEmpty())
+        for (outcome in listOf(DeviceRevokeClient.Outcome.REVOKED, DeviceRevokeClient.Outcome.ALREADY_REMOVED)) {
+            unlock() // closing a window locks the app
+            PairingStore(context).save(paired)
+            makeTestDeviceKey(paired.keyId)
+            shown { activity ->
+                revoked(activity, outcome)
+                assertTrue(dialogs(activity).isEmpty())
+            }
+            assertEquals(emptyList<PairedAccount>(), PairingStore(context).accounts())
+            assertNull(DeviceSigningKey.existingPublicKeyBase64(paired.keyId))
         }
-        assertEquals(emptyList<PairedAccount>(), PairingStore(context).accounts())
     }
 
     // --- other apps' windows

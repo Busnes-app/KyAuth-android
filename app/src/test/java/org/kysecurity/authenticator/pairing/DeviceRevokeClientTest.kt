@@ -26,7 +26,6 @@ class DeviceRevokeClientTest {
         assertEquals(Outcome.REVOKED, DeviceRevokeClient.outcome(204, ""))
         assertEquals(Outcome.REQUIRED_FACTOR, DeviceRevokeClient.outcome(409, """{"error":"required_factor"}"""))
         assertEquals(Outcome.FAILED, DeviceRevokeClient.outcome(409, """{"error":"replayed_request"}"""))
-        assertEquals(Outcome.FAILED, DeviceRevokeClient.outcome(401, """{"error":"device_authentication_failed"}"""))
         assertEquals(Outcome.FAILED, DeviceRevokeClient.outcome(404, "not json"))
     }
 
@@ -36,6 +35,13 @@ class DeviceRevokeClientTest {
             "https://id.example.com/base/api/notifications/native/devices/d%2F1/revoke",
             PairingEndpoint.deviceUrl("https://id.example.com/base", "d/1", "revoke").toString(),
         )
+    }
+
+    @Test
+    fun aKeyTheServerNoLongerAcceptsIsAlreadyRemoved() {
+        assertEquals(Outcome.ALREADY_REMOVED, DeviceRevokeClient.outcome(401, """{"error":"device_authentication_failed"}"""))
+        for (other in listOf("", "not json", "{}", """{"error":"unauthorized"}""")) assertEquals(Outcome.FAILED, DeviceRevokeClient.outcome(401, other))
+        assertEquals(Outcome.FAILED, DeviceRevokeClient.outcome(403, """{"error":"device_authentication_failed"}"""))
     }
 
     @Test

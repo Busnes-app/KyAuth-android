@@ -2824,7 +2824,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onRevokeAnswer(outcome: DeviceRevokeClient.Outcome, account: PairedAccount, key: String?) = when (outcome) {
-        DeviceRevokeClient.Outcome.REVOKED, DeviceRevokeClient.Outcome.REQUIRED_FACTOR -> finishUnpair(outcome, account, key)
+        DeviceRevokeClient.Outcome.REVOKED, DeviceRevokeClient.Outcome.ALREADY_REMOVED, DeviceRevokeClient.Outcome.REQUIRED_FACTOR -> finishUnpair(outcome, account, key)
         DeviceRevokeClient.Outcome.CLOCK_WRONG, DeviceRevokeClient.Outcome.FAILED -> confirmUnpairHereOnly(outcome, account, key)
     }
 
@@ -2872,6 +2872,7 @@ class MainActivity : AppCompatActivity() {
         }
         when (outcome) {
             DeviceRevokeClient.Outcome.REVOKED -> toast("Removed from ${BuildConfig.IDENTITY_NAME}")
+            DeviceRevokeClient.Outcome.ALREADY_REMOVED -> toast("This phone was already removed from ${BuildConfig.IDENTITY_NAME}")
             DeviceRevokeClient.Outcome.REQUIRED_FACTOR -> notice("Still paired", R.string.unpair_required_factor)
             DeviceRevokeClient.Outcome.CLOCK_WRONG, DeviceRevokeClient.Outcome.FAILED -> notice("Unpaired on this phone", R.string.unpair_not_revoked)
         }
