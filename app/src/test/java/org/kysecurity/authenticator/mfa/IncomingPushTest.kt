@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.kysecurity.authenticator.pairing.PairedAccount
 import org.kysecurity.authenticator.pairing.PendingPairing
@@ -76,5 +77,21 @@ class IncomingPushTest {
     @Test
     fun aRequestThatNamesNoDeviceCannotExist() {
         for (none in listOf("", " ")) assertThrows(IllegalArgumentException::class.java) { request(none) }
+    }
+
+    /** Only a push that is right in everything else says something about this phone's clock. */
+    @Test
+    fun aRequestTheClockSpeaksAgainstIsToldApartFromAWrongOne() {
+        fun failure(data: Map<String, String>, nowMs: Long = now) = runCatching { MfaPushChallengeParser.parse(data, account, nowMs) }.exceptionOrNull()
+        val fiveMinutes = valid + ("expiresAtEpochMs" to (now + 5 * 60_000).toString())
+        assertNull(failure(fiveMinutes))
+        assertTrue(failure(fiveMinutes, now + 5 * 60_000) is ClockMismatch) // this phone is ahead
+        assertTrue(failure(fiveMinutes, now - 5 * 60_000 - 1) is ClockMismatch) // and behind
+        for (wrong in listOf(
+            "deviceId" to "d-other", "deviceUserId" to "u-other", "purpose" to "other", "challengeId" to "", "matchDigits" to "x", "expiresAtEpochMs" to "soon",
+        )) {
+            val failure = failure(fiveMinutes + wrong, now + 60 * 60_000)
+            assertTrue("$wrong", failure != null && failure !is ClockMismatch)
+        }
     }
 }

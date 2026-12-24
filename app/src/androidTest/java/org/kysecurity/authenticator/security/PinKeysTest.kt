@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.security.KeyStore
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -54,6 +55,20 @@ class PinKeysTest {
         assertTrue(old.none(keyStore()::containsAlias))
         assertTrue(opens(sdk = 34))
         assertFalse(AppLockManager.unlockWithPin(context, "135790", sdk = 34))
+    }
+
+    @Test fun theWaitingTimeIgnoresTheDateAndTime() {
+        AppLockManager.setupPin(context, PIN)
+        AppLockManager.lock()
+        val on = BootTime(5, 10_000)
+        assertFalse(AppLockManager.unlockWithPin(context, "135790", now = on))
+        assertFalse(AppLockManager.unlockWithPin(context, "135790", now = on))
+        assertEquals(PinFailureState(2, on), AppLockManager.getFailureState(context))
+        assertFalse(AppLockManager.unlockWithPin(context, PIN, now = on.copy(elapsedSeconds = 10_004)))
+        assertFalse(AppLockManager.unlockWithPin(context, PIN, now = BootTime(6, 4))) // restarted
+        assertTrue(AppLockManager.unlockWithPin(context, PIN, now = BootTime(6, 5)))
+        assertEquals(PinFailureState(), AppLockManager.getFailureState(context))
+        assertTrue(BootTime.now(context).let { it.bootCount > 0 && it.elapsedSeconds > 0 })
     }
 
     @Test fun aPinThatNeedsNothingMovedKeepsItsKeys() {

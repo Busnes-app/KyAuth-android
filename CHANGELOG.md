@@ -25,6 +25,12 @@
   unlock with it. If you use your fingerprint, the app asks you to set the PIN again.
 - The PIN also opens the app on a phone without a screen lock, and the app says that a screen lock should be set.
 - Android's confirmation names the action, the account and the server.
+- If a sign-in request does not fit this phone's clock, the app says so and opens the date and time settings. Before, nothing showed.
+- The waiting time after wrong PINs no longer depends on the date and time. After a restart it counts from the start of the phone.
+- Account names in one-time code links keep characters such as `+` and `%`. A link with an unknown algorithm, number of digits or
+  interval is refused, because its codes would not work.
+- Editing an account shows its secret key only when you ask for it.
+- On Android 14 and later only accessibility tools, such as screen readers, can read codes, secret keys, PINs and sign-in requests.
 - Other apps' floating windows are hidden while the app is open, and no app data moves to a new phone during setup.
 
 ## 0.6.2 — 2026-12-14

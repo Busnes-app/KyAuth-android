@@ -86,11 +86,13 @@ import org.kysecurity.authenticator.pairing.PushStore
 import org.kysecurity.authenticator.pairing.UnifiedPushRegistrar
 import org.kysecurity.authenticator.security.RemovedPasskey
 import org.kysecurity.authenticator.security.SecurityWipe
+import org.kysecurity.authenticator.security.onlyForAccessibilityTools
 import org.kysecurity.authenticator.security.secureWindow
 import org.kysecurity.authenticator.security.IdleLock
 import org.kysecurity.authenticator.security.AppLockManager
 import org.kysecurity.authenticator.security.VaultUnlockPrompt
 import org.kysecurity.authenticator.security.PepperGone
+import org.kysecurity.authenticator.security.BootTime
 import org.kysecurity.authenticator.security.PinFailurePolicy
 import org.kysecurity.authenticator.security.PinPolicy
 import org.kysecurity.authenticator.totp.TotpVault
@@ -99,6 +101,7 @@ import org.kysecurity.authenticator.totp.TotpEntry
 import org.kysecurity.authenticator.totp.TotpDisplay
 import org.kysecurity.authenticator.totp.TotpGenerator
 import org.kysecurity.authenticator.totp.TotpUriParser
+import org.kysecurity.authenticator.totp.UnsupportedTotpException
 import org.kysecurity.authenticator.totp.WeakTotpSecretException
 import java.io.File
 import java.util.UUID
@@ -645,7 +648,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(48, 24, 48, 24)
         }
         val serverInput = EditText(this).apply { hint = "Server URL (e.g. https://auth.example.com)"; styleInput(this) }
-        val tokenInput = EditText(this).apply { hint = "Pairing Token or PIN"; styleInput(this); noKeyboardLearning() }
+        val tokenInput = EditText(this).apply { hint = "Pairing Token or PIN"; styleInput(this); onlyForAccessibilityTools(); noKeyboardLearning() }
         val userInput = EditText(this).apply { hint = "User ID"; styleInput(this) }
 
         // Krotri builds have their identity server built in and never ask for an address.
@@ -715,6 +718,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(kyAuthWordmark(textSize = 34f, iconSizeDp = 64, centered = true))
         // The request is signed by the device key, never the vault key, so it needs no unlock.
         // The ways to unlock stay below it: this phone doesn't hear when a request has ended elsewhere.
+        renderClockNotice(root)
         val requested = renderPendingChallenge(root, account)
         if (!requested) renderLockTitle(root, account)
         renderUnlockControls(root, requested)
@@ -772,8 +776,7 @@ class MainActivity : AppCompatActivity() {
         val error = statusMessage(Status.DANGER)
         if (!demo) {
             val failureState = AppLockManager.getFailureState(this)
-            val nowSec = System.currentTimeMillis() / 1000
-            val retryWaitSec = PinFailurePolicy.secondsUntilRetry(failureState, nowSec)
+            val retryWaitSec = PinFailurePolicy.secondsUntilRetry(failureState, BootTime.now(this))
 
             if (retryWaitSec > 0) {
                 error.text = getString(R.string.pin_retry_wait, retryWaitSec)
@@ -803,6 +806,7 @@ class MainActivity : AppCompatActivity() {
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
                 gravity = Gravity.CENTER
                 styleInput(this)
+                onlyForAccessibilityTools()
             }
             val btnPin = secondaryButton("Unlock with PIN").apply {
                 setOnClickListener {
@@ -918,6 +922,7 @@ class MainActivity : AppCompatActivity() {
             renderPinRenewal(container)
         }
         container.addView(headerRow)
+        renderClockNotice(container)
         renderPendingChallenge(container, account)
 
         if (totpEntries.isEmpty()) {
@@ -971,6 +976,7 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this@MainActivity, getString(R.string.copy_code), Toast.LENGTH_SHORT).show()
                 }
                 isClickable = display.code != null
+                onlyForAccessibilityTools()
             }
             val timerView = if (display.requiresReenrolment) {
                 statusMessage(Status.WARNING, getString(R.string.totp_secret_too_short), size = 14f)
@@ -1100,8 +1106,11 @@ class MainActivity : AppCompatActivity() {
             ScanPurpose.TOTP -> {
                 if (text == null) return
                 val entry = runCatching { TotpUriParser.parse(text) }.getOrElse {
-                    val message = if (it is WeakTotpSecretException) getString(R.string.totp_secret_too_short)
-                        else "Invalid OTP QR code"
+                    val message = when (it) {
+                        is WeakTotpSecretException -> getString(R.string.totp_secret_too_short)
+                        is UnsupportedTotpException -> branded(R.string.totp_unsupported)
+                        else -> "Invalid OTP QR code"
+                    }
                     Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                     return
                 }
@@ -1132,7 +1141,7 @@ class MainActivity : AppCompatActivity() {
         form.addView(subtitleView)
 
         val titleInput = EditText(this).apply { hint = "Account Name (e.g. GitHub)"; styleInput(this) }
-        val secretInput = EditText(this).apply { hint = "Secret Key (Base32)"; styleInput(this); noKeyboardLearning() }
+        val secretInput = EditText(this).apply { hint = "Secret Key (Base32)"; styleInput(this); noKeyboardLearning(); onlyForAccessibilityTools() }
         val urlInput = EditText(this).apply { hint = "Website (URL) (optional)"; styleInput(this) }
         val notesInput = EditText(this).apply {
             hint = "Notes (optional)"
@@ -1228,8 +1237,17 @@ class MainActivity : AppCompatActivity() {
         val secretInput = EditText(this).apply {
             hint = "Secret Key (Base32)"
             noKeyboardLearning()
-            setText(entry.secretBase32)
             styleInput(this)
+            onlyForAccessibilityTools()
+            visibility = View.GONE // and empty, until the person asks for it
+        }
+        val showSecret = secondaryButton(getString(R.string.show_secret)).apply {
+            setOnClickListener {
+                if (!vaultOpen()) return@setOnClickListener
+                secretInput.setText(entry.secretBase32)
+                secretInput.visibility = View.VISIBLE
+                visibility = View.GONE
+            }
         }
         val urlInput = EditText(this).apply {
             hint = "Website (URL) (optional)"
@@ -1245,6 +1263,7 @@ class MainActivity : AppCompatActivity() {
             styleInput(this)
         }
         form.addView(titleInput, fullWidthParams(bottom = 10))
+        form.addView(showSecret, fullWidthParams(bottom = 10))
         form.addView(secretInput, fullWidthParams(bottom = 10))
         form.addView(urlInput, fullWidthParams(bottom = 10))
         form.addView(notesInput, fullWidthParams(bottom = 18))
@@ -1262,7 +1281,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(24), 0, dp(24), 0)
             setOnClickListener {
                 val title = titleInput.text.toString().trim()
-                val rawSecret = secretInput.text.toString()
+                val rawSecret = if (secretInput.visibility == View.VISIBLE) secretInput.text.toString() else entry.secretBase32
                 val secret = if (rawSecret == entry.secretBase32) entry.secretBase32
                     else rawSecret.trim().replace(" ", "")
                 val url = urlInput.text.toString().trim().ifBlank { null }
@@ -1458,6 +1477,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             background = cardBackground()
             setPadding(dp(20), dp(20), dp(20), dp(20))
+            onlyForAccessibilityTools()
         }
         card.addView(title(if (challenge.purpose == "step_up") "Confirm a sensitive action" else "Sign-in request"))
         card.addView(message(RequestCardText.details(challenge, paired.username)).apply { setPadding(0, dp(4), 0, dp(4)) })
@@ -1744,6 +1764,28 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(20), dp(16), dp(20), dp(16))
             addView(statusMessage(Status.WARNING, branded(R.string.pin_renewal)))
             addView(primaryButton(getString(R.string.pin_renewal_action)).apply { setOnClickListener { showSetPinDialog() } }, fullWidthParams())
+        }, fullWidthParams(bottom = 16))
+    }
+
+    /** A request arrived that this phone's clock speaks against. Nothing else would explain why it never showed. */
+    private fun renderClockNotice(container: LinearLayout) {
+        val requests = MfaPushChallengeStore(this)
+        if (demo || !requests.clockNotice || (store.accounts().isEmpty() && store.pending().isEmpty())) return
+        container.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBackground()
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            addView(title(getString(R.string.clock_notice_title)))
+            addView(statusMessage(Status.WARNING, getString(R.string.clock_notice)))
+            addView(primaryButton(getString(R.string.clock_settings)).apply {
+                setOnClickListener {
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_DATE_SETTINGS)) }
+                        .onFailure { toast(getString(R.string.clock_settings_missing)) }
+                }
+            }, fullWidthParams(bottom = 6))
+            addView(ghostButton(getString(R.string.clock_notice_close)).apply {
+                setOnClickListener { requests.clockNotice = false } // the store's observer renders again
+            }, fullWidthParams())
         }, fullWidthParams(bottom = 16))
     }
 
@@ -2137,11 +2179,13 @@ class MainActivity : AppCompatActivity() {
         }
         val pinInput = EditText(this).apply {
             hint = "New PIN (${PinPolicy.MIN_LENGTH}-${PinPolicy.MAX_LENGTH} digits)"
+            onlyForAccessibilityTools()
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             styleInput(this)
         }
         val repeatInput = EditText(this).apply {
             hint = "Repeat new PIN"
+            onlyForAccessibilityTools()
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             styleInput(this)
         }

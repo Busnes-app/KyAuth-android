@@ -25,6 +25,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.authenticator.mfa.IncomingPush
 import org.kysecurity.authenticator.mfa.MfaChallenge
 import org.kysecurity.authenticator.mfa.MfaPushChallengeStore
 import org.kysecurity.authenticator.mfa.MfaResponseResult
@@ -228,6 +229,75 @@ class RequestsReachThePhoneTest {
         assertFalse("Approve request" in texts)
         assertTrue(context.getString(R.string.unlock_your_vault) in texts)
         assertNull(MfaPushChallengeStore(context).load(paired.id))
+    }
+
+    @Test fun onlyAccessibilityToolsReadTheRequestAndThePin() {
+        assumeTrue(android.os.Build.VERSION.SDK_INT >= 34)
+        lockedWithPinAndRequest { activity ->
+            val root = activity.window.decorView
+            for (label in listOf("Approve request", "Deny request")) assertTrue(label, button(root, label).isAccessibilityDataSensitive)
+            assertTrue(views(root).filterIsInstance<EditText>().let { it.size == 2 && it.all(View::isAccessibilityDataSensitive) })
+        }
+    }
+
+    // --- this phone's clock
+
+    private fun push(expiresInMs: Long, vararg other: Pair<String, String>) = mapOf(
+        "type" to "mfa_challenge", "challengeId" to "c1", "deviceId" to paired.deviceId, "deviceUserId" to "ua", "purpose" to "login",
+        "expiresAtEpochMs" to (System.currentTimeMillis() + expiresInMs).toString(),
+    ) + other
+
+    @Test fun aRequestTheClockSpeaksAgainstIsExplained() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) InstrumentationRegistry.getInstrumentation().uiAutomation
+            .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        val notifications = context.getSystemService(android.app.NotificationManager::class.java)
+        val requests = MfaPushChallengeStore(context)
+        val title = context.getString(R.string.clock_notice_title)
+        fun notified(): Boolean {
+            val until = android.os.SystemClock.elapsedRealtime() + 3_000
+            while (notifications.activeNotifications.none { it.id == IncomingPush.CLOCK_NOTIFICATION_ID }) {
+                if (android.os.SystemClock.elapsedRealtime() > until) return false
+                android.os.SystemClock.sleep(50)
+            }
+            return true
+        }
+        for (expiresInMs in listOf(-1_000L, 11 * 60_000L)) {
+            notifications.cancelAll()
+            requests.clearAll()
+            IncomingPush.handle(context, push(expiresInMs), paired)
+            assertNull(requests.load(paired.id))
+            assertTrue(requests.clockNotice)
+            assertTrue(notified())
+        }
+        notifications.cancelAll()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                assertTrue(title in texts(activity.window.decorView))
+                button(activity.window.decorView, context.getString(R.string.clock_notice_close)).performClick()
+            }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            scenario.onActivity { assertFalse(title in texts(it.window.decorView)) }
+        }
+        IncomingPush.handle(context, push(-1_000), paired)
+        lockedWithPinAndRequestAfterNotice(title)
+        // A push that is wrong in anything else stays silent.
+        requests.clearAll()
+        IncomingPush.handle(context, push(-1_000, "deviceId" to "someone else"), paired)
+        assertFalse(requests.clockNotice)
+    }
+
+    /** The lock screen says it too, and the next request that can be shown ends it. */
+    private fun lockedWithPinAndRequestAfterNotice(title: String) {
+        AppLockManager.lock()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { assertTrue(title in texts(it.window.decorView)) }
+            IncomingPush.handle(context, push(60_000), paired)
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            scenario.onActivity {
+                val texts = texts(it.window.decorView)
+                assertTrue(texts.toString(), title !in texts && "Approve request" in texts)
+            }
+        }
     }
 
     // --- unpair

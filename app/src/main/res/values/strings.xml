@@ -31,6 +31,14 @@
     <string name="pin_key_gone">Android has deleted the key behind this PIN, probably when the screen lock was removed. The PIN can no longer open %1$s. Use your fingerprint or screen lock, or reset %1$s.</string>
     <string name="no_screen_lock">This phone has no screen lock. Set one in Android\'s settings: until then only the PIN opens %1$s.</string>
     <string name="request_ended">This request can no longer be answered. It has expired or was already answered.</string>
+    <string name="clock_notice_title">Check this phone\'s clock</string>
+    <string name="clock_notification">A sign-in request could not be shown. Tap to see why.</string>
+    <string name="clock_notice">A sign-in request could not be shown: its time does not fit this phone\'s clock. Turn on automatic date and time, then start the sign-in again. If the clock is right, the request only arrived too late.</string>
+    <string name="clock_settings">Open date and time</string>
+    <string name="clock_settings_missing">Open Android\'s settings and look for date and time.</string>
+    <string name="clock_notice_close">Close</string>
+    <string name="show_secret">Show secret key</string>
+    <string name="totp_unsupported">%1$s can\'t make the kind of code this QR code asks for. Nothing was added.</string>
     <string name="notifications_off_title">Notifications are off</string>
     <string name="notifications_off">Android doesn\'t show %1$s\'s sign-in requests. You only see them while %1$s is open.</string>
     <string name="notifications_allow">Allow notifications</string>
