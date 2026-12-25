@@ -10,9 +10,9 @@ import unittest
 
 SCRIPT = pathlib.Path(__file__).with_name("capture-screenshots.sh")
 BRAND = SCRIPT.parent.parent / "app" / "brand-build.json"
-BASH_4 = subprocess.run(["bash", "-c", "((BASH_VERSINFO[0] >= 4))"]).returncode == 0
 
 # Every raw picture is black as long as `black` holds lines (one is used up per picture); `endless` keeps it black.
+# `drawn-from-start` is the start of the app from which on it is drawn; `layers` is what SurfaceFlinger says of its window.
 # `offline-after` is the number of `cat window_dump.xml` calls after which adb loses the device.
 ADB = r"""#!/bin/bash
 shift 2
@@ -21,6 +21,7 @@ echo "$*" >>"$S/calls"
 case "$*" in
     "exec-out screencap")
         if [ -e "$S/endless" ]; then cat "$S/black.raw"
+        elif [ -e "$S/drawn-from-start" ] && [ "$(grep -c "am start" "$S/calls")" -lt "$(cat "$S/drawn-from-start")" ]; then cat "$S/black.raw"
         elif [ -s "$S/black" ]; then sed -i.old 1d "$S/black"; cat "$S/black.raw"
         else cat "$S/drawn.raw"; fi ;;
     "exec-out screencap -p") [ -e "$S/empty" ] || echo png ;;
@@ -32,10 +33,13 @@ case "$*" in
         cat "$S/screen.xml" ;;
     "logcat -d") echo "device log" ;;
     "shell dumpsys window; dumpsys SurfaceFlinger") echo "windows" ;;
+    "shell dumpsys SurfaceFlinger") [ ! -e "$S/layers" ] || cat "$S/layers" ;;
     "shell wm size") echo "Physical size: 1080x2400" ;;
     "shell wm density") echo "Physical density: 420" ;;
 esac
 """
+
+TRANSPARENT = "invisible reason=alpha = 0 and no blur"
 
 
 def picture(app, toast=b"\xf9\xf9\xff\xff"):
@@ -45,7 +49,6 @@ def picture(app, toast=b"\xf9\xf9\xff\xff"):
     return struct.pack("<IIII", width, height, 1, 1) + b"".join(rows)
 
 
-@unittest.skipUnless(BASH_4, "capture-screenshots.sh needs bash 4")
 class CaptureTest(unittest.TestCase):
     def setUp(self):
         self.dir = pathlib.Path(tempfile.mkdtemp())
@@ -107,6 +110,36 @@ class CaptureTest(unittest.TestCase):
         self.put("endless")
         self.assert_wrong_screen(self.capture(), "The screen stayed black: ")
         self.assertEqual([], list(self.dir.glob("build/screenshots/ky/*/*.png")))
+
+    def layers(self, reason):
+        """What SurfaceFlinger lists in CI, beside another app's transparent window."""
+        self.put("layers", "".join(f"  Layer [{number}] {name}#{number}\n    {why}\n" for number, name, why in (
+            (93, "com.example/com.example.MainActivity", TRANSPARENT),
+            (3806, "org.kysecurity.authenticator/org.kysecurity.authenticator.MainActivity", reason),
+        )))
+
+    def starts(self):
+        return (self.dir / "calls").read_text().count("shell am start -W")
+
+    def test_a_window_left_transparent_starts_the_app_again_and_says_so(self):
+        self.layers(TRANSPARENT)
+        self.put("drawn-from-start", "2")
+        result = self.capture()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(5, self.starts())  # one for each of the four profiles, and one more
+        self.assertEqual(1, result.stdout.count("::warning title=App started again::"), result.stdout)
+
+    def test_a_window_that_stays_transparent_is_an_error(self):
+        self.layers(TRANSPARENT)
+        self.put("endless")
+        self.assert_wrong_screen(self.capture(), "The screen stayed black: ")
+        self.assertEqual(2, self.starts())
+
+    def test_a_black_window_that_is_not_transparent_is_an_error_at_once(self):
+        self.layers("bounds={0,0,2400,1080}")
+        self.put("drawn-from-start", "2")
+        self.assert_wrong_screen(self.capture(), "The screen stayed black: ")
+        self.assertEqual(1, self.starts())
 
     def test_a_missing_text_is_an_error(self):
         self.show([text for text in self.texts if text != "Pairing Token or PIN"])

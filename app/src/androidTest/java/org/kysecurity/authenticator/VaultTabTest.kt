@@ -124,6 +124,7 @@ class VaultTabTest {
                     val editForm = views(checkNotNull(edit.window).decorView)
                     val replacement = editForm.filterIsInstance<EditText>()
                         .single { it.hint.toString() == "Secret Key (Base32)" }
+                    editForm.filterIsInstance<Button>().single { it.text.toString() == activity.getString(R.string.show_secret) }.performClick()
                     replacement.setText("GE")
                     editForm.filterIsInstance<Button>().single { it.text.toString() == "Save" }.performClick()
                     assertTrue(edit.isShowing)
@@ -380,6 +381,68 @@ class VaultTabTest {
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 assertEquals(emptyList<TotpEntry>(), TotpVault.load(file, key))
             }
+        }
+    }
+
+    @Test fun editingShowsTheSecretOnlyWhenAsked() {
+        showOverKeyguard.awaitNoEmptyActivity()
+        val file = File(context.filesDir, "totp_vault.bin")
+        val before = if (file.exists()) file.readBytes() else null
+        val entry = TotpEntry("Edit fixture", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", id = "edit-fixture")
+        try {
+            TotpVault.save(file, ByteArray(32) { 9 }, listOf(entry))
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    MainActivity::class.java.getDeclaredMethod("showEditTotpDialog", TotpEntry::class.java)
+                        .apply { isAccessible = true }.invoke(activity, entry)
+                    val form = views(checkNotNull(dialog(activity).window).decorView)
+                    val secret = form.filterIsInstance<EditText>().single { it.hint.toString() == "Secret Key (Base32)" }
+                    assertFalse(secret.isShown)
+                    assertTrue(form.filterIsInstance<TextView>().none { entry.secretBase32 in it.text })
+                    val show = form.filterIsInstance<Button>().single { it.text.toString() == activity.getString(R.string.show_secret) }
+                    val unlocked = AppLockManager::class.java.getDeclaredField("isUnlocked").apply { isAccessible = true }
+                    unlocked.set(AppLockManager, false) // locked, with this dialog not closed yet
+                    show.performClick()
+                    assertEquals("", secret.text.toString())
+                    assertEquals(View.GONE, secret.visibility)
+                    unlocked.set(AppLockManager, true)
+                    show.performClick()
+                    assertEquals(entry.secretBase32, secret.text.toString())
+                    assertEquals(View.VISIBLE, secret.visibility)
+                    assertEquals(View.GONE, show.visibility)
+                }
+            }
+        } finally {
+            if (before == null) file.delete() else file.writeBytes(before)
+        }
+    }
+
+    @Test fun onlyAccessibilityToolsReadCodesAndSecrets() {
+        org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 34)
+        showOverKeyguard.awaitNoEmptyActivity()
+        val file = File(context.filesDir, "totp_vault.bin")
+        val before = if (file.exists()) file.readBytes() else null
+        val entry = TotpEntry("Fixture", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+        try {
+            TotpVault.save(file, ByteArray(32) { 9 }, listOf(entry))
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val code = views(activity.window.decorView).filterIsInstance<TextView>().single { Regex("\\d{3} \\d{3}").matches(it.text) }
+                    assertTrue(code.isAccessibilityDataSensitive)
+                    for ((open, argument) in listOf("showEditTotpDialog" to entry, "showAddTotpDialog" to null, "showSetPinDialog" to null, "showManualPairingDialog" to null)) {
+                        val method = MainActivity::class.java.declaredMethods.single { it.name == open }.apply { isAccessible = true }
+                        if (argument == null) method.invoke(activity) else method.invoke(activity, argument)
+                        val inputs = views(checkNotNull(dialog(activity).window).decorView).filterIsInstance<EditText>()
+                            .filter { "Secret" in it.hint || "PIN" in it.hint || "Token" in it.hint }
+                        assertTrue(open, inputs.isNotEmpty() && inputs.all { it.isAccessibilityDataSensitive })
+                        dialog(activity).dismiss()
+                        // Android reports the dismissal only after this block.
+                        (MainActivity::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }.get(activity) as MutableSet<*>).clear()
+                    }
+                }
+            }
+        } finally {
+            if (before == null) file.delete() else file.writeBytes(before)
         }
     }
 }

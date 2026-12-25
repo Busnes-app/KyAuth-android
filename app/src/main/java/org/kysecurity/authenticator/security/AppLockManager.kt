@@ -31,7 +31,11 @@ object AppLockManager {
     /** Which [PinPeppers] the stored PIN was set up with; absent in builds that had only the first pair. */
     private const val KEY_PIN_PEPPERS = "pin_peppers"
     private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
-    private const val KEY_RETRY_AFTER_EPOCH_SEC = "retry_after_epoch_sec"
+    private const val KEY_FAILED_AT_BOOT = "failed_at_boot"
+    private const val KEY_FAILED_AT_ELAPSED_SEC = "failed_at_elapsed_sec"
+
+    /** Earlier builds measured the waiting time with the date and time. */
+    private const val RETIRED_RETRY_AFTER_EPOCH_SEC = "retry_after_epoch_sec"
 
     private const val LEGACY_BIOMETRIC_WRAPPED_VAULT_KEY = "biometric_wrapped_vault_key"
 
@@ -95,24 +99,32 @@ object AppLockManager {
     fun pinNeedsRenewal(context: Context, sdk: Int = Build.VERSION.SDK_INT): Boolean =
         hasPinSet(context) && pinPeppers(context) != PinPeppers.LASTING && PinPeppers.forSdk(sdk) == PinPeppers.LASTING
 
-    fun getFailureState(context: Context): PinFailureState {
+    /** The wrong PINs so far, with [PinFailurePolicy.current] applied and stored. */
+    @Synchronized
+    fun getFailureState(context: Context, now: BootTime = BootTime.now(context)): PinFailureState {
         val prefs = getPrefs(context)
-        return PinFailureState(
+        val stored = PinFailureState(
             failedAttempts = prefs.getInt(KEY_FAILED_ATTEMPTS, 0),
-            retryAfterEpochSeconds = prefs.getLong(KEY_RETRY_AFTER_EPOCH_SEC, 0L),
+            lastFailure = if (!prefs.contains(KEY_FAILED_AT_BOOT)) null
+                else BootTime(prefs.getInt(KEY_FAILED_AT_BOOT, 0), prefs.getLong(KEY_FAILED_AT_ELAPSED_SEC, 0)),
         )
+        return PinFailurePolicy.current(stored, now).also { if (it != stored) saveFailureState(context, it) }
     }
 
     /** Written synchronously: an attempt must be durably counted before the caller learns the result. */
     private fun saveFailureState(context: Context, state: PinFailureState) {
         getPrefs(context).edit()
             .putInt(KEY_FAILED_ATTEMPTS, state.failedAttempts)
-            .putLong(KEY_RETRY_AFTER_EPOCH_SEC, state.retryAfterEpochSeconds)
+            .remove(RETIRED_RETRY_AFTER_EPOCH_SEC)
+            .apply {
+                if (state.lastFailure == null) remove(KEY_FAILED_AT_BOOT).remove(KEY_FAILED_AT_ELAPSED_SEC)
+                else putInt(KEY_FAILED_AT_BOOT, state.lastFailure.bootCount).putLong(KEY_FAILED_AT_ELAPSED_SEC, state.lastFailure.elapsedSeconds)
+            }
             .commit()
     }
 
     fun clearFailureState(context: Context) {
-        saveFailureState(context, PinFailureState(0, 0L))
+        saveFailureState(context, PinFailureState())
     }
 
     /**
@@ -230,11 +242,11 @@ object AppLockManager {
     fun unlockWithPin(
         context: Context,
         pin: String,
-        nowEpochSeconds: Long = System.currentTimeMillis() / 1000,
+        now: BootTime = BootTime.now(context),
         sdk: Int = Build.VERSION.SDK_INT,
     ): Boolean {
-        val state = getFailureState(context)
-        if (!PinFailurePolicy.mayTry(state, nowEpochSeconds)) {
+        val state = getFailureState(context, now)
+        if (!PinFailurePolicy.mayTry(state, now)) {
             return false
         }
 
@@ -249,7 +261,7 @@ object AppLockManager {
         val candidateHash = CredentialCipher.hashPinForStorage(pin, pinSalt, peppers.pin)
 
         if (candidateHash != storedHash) {
-            val newState = PinFailurePolicy.registerFailure(state, nowEpochSeconds)
+            val newState = PinFailurePolicy.registerFailure(state, now)
             saveFailureState(context, newState)
 
             if (PinFailurePolicy.mustWipe(newState)) {

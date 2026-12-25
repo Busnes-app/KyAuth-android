@@ -20,6 +20,7 @@ import org.kysecurity.authenticator.pairing.DeviceSigningKey
 import org.kysecurity.authenticator.pairing.PairingStore
 import org.kysecurity.authenticator.parcelable
 import org.kysecurity.authenticator.security.VaultUnlockPrompt
+import org.kysecurity.authenticator.security.onlyForAccessibilityTools
 import org.kysecurity.authenticator.security.secureWindow
 
 /**
@@ -80,6 +81,7 @@ class SignOnActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad * 3, pad, pad)
             setBackgroundColor(ThemeManager.color(context, R.color.ky_background))
+            onlyForAccessibilityTools()
         }
         root.addView(TextView(this).apply {
             text = getString(R.string.signon_prompt, request.caller.label, request.origin.removePrefix("https://"), who, host)

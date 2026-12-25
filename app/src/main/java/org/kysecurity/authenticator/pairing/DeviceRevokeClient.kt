@@ -11,6 +11,9 @@ object DeviceRevokeClient {
     enum class Outcome {
         REVOKED,
 
+        /** The server still has this phone but refused its signature. A phone it no longer has is [REVOKED]. */
+        KEY_REFUSED,
+
         /** This phone is the account's last factor its enrollment policy requires; KyIdentity kept it. */
         REQUIRED_FACTOR,
 
@@ -37,6 +40,8 @@ object DeviceRevokeClient {
 
     internal fun outcome(status: Int, body: String): Outcome = when {
         status in 200..299 -> Outcome.REVOKED
+        // Only KyIdentity's own refusal: a proxy in front of it may answer 401 for reasons of its own.
+        status == 401 && runCatching { JSONObject(body).optString("error") }.getOrNull() == "device_authentication_failed" -> Outcome.KEY_REFUSED
         status == 409 && runCatching { JSONObject(body).optString("error") }.getOrNull() == "required_factor" -> Outcome.REQUIRED_FACTOR
         status == 400 && runCatching { JSONObject(body).optString("error") }.getOrNull() == "stale_request" -> Outcome.CLOCK_WRONG
         else -> Outcome.FAILED

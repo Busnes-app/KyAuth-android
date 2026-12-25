@@ -98,9 +98,10 @@ An aborted/incomplete bundle never establishes a pass. Gate negative controls:
 After the tests CI takes the screenshots with `scripts/capture-screenshots-ci.sh`. It repeats
 only that step, once, and only if the emulator was lost (a "Screenshots repeated" warning says
 so); any other failure, and every failing test, fails the job at once. `capture-screenshots.sh`
-waits until a screen is really drawn; one that stays black, or shows the wrong text, ends with
-exit code 3 and is never repeated, and neither is a crash of the app. The artifact then holds the
-last picture, the device log and the window state in `build/screenshots/<brand>-failed/`.
+waits until a screen is really drawn. If Android left the first window transparent (alpha 0) after the
+splash screen, it starts the app again, once per run (an "App started again" warning says so). A screen that
+stays black, or shows the wrong text, ends with exit code 3 and is never repeated, and neither is a crash of
+the app. `build/screenshots/<brand>-failed/` in the artifact then holds the last picture, log and window state.
 
 `SharedLockTest` waits for the first window to stop and the second to resume before
 faking unlock; its initial-content and cross-window lock assertions stay intact.

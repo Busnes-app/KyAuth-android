@@ -19,7 +19,7 @@ case $variant in
     KyFdroid)     brand=ky;     channel=fdroid; brand_file="$ROOT/app/brand-build.json";        expected_theme="Busnes" ;;
     *) echo 'Variant must be KrotriPlay, KrotriGithub, KrotriFdroid, KyGithub or KyFdroid.' >&2; exit 1 ;;
 esac
-flavor=${variant,}
+flavor=$(tr "[:upper:]" "[:lower:]" <<<"${variant:0:1}")${variant:1}
 out=${3:-"$ROOT/build/screenshots/$brand"}
 pkg="org.kysecurity.authenticator"
 apk="$ROOT/app/build/outputs/apk/$flavor/debug/app-$brand-$channel-debug.apk"
@@ -153,8 +153,19 @@ tap_text() {
     return 3
 }
 
+# At most once in the whole capture, so an app that really stays black still fails.
+started_again=""
+
+# Seen on emulators: the end of the splash screen leaves the app's window at alpha 0, where it takes no taps either.
+left_transparent() {
+    local layers
+    layers=$(adb_s shell dumpsys SurfaceFlinger) || return 1
+    grep -A1 -E "Layer \[[0-9]+\] $pkg/$pkg\.MainActivity#" <<<"$layers" | grep -F "invisible reason=alpha = 0" >/dev/null
+}
+
 # uiautomator finds the texts of a window before it is on the screen, and until then the picture is black.
 # No theme has a pure black background, so at most a few pixels of a drawn screen are pure black.
+# $2: a command that starts the app again on the same screen, for a window Android left transparent.
 wait_until_drawn() {
     local end=$((SECONDS + ${DRAW_LIMIT:-30}))
     while :; do
@@ -176,7 +187,13 @@ sys.exit(black * 2 > len(sample))
 ' "$raw"; then
             return 0
         fi
-        [ "$SECONDS" -lt "$end" ] || break
+        if [ "$SECONDS" -ge "$end" ]; then
+            if [ -z "${2:-}" ] || [ -n "$started_again" ] || ! left_transparent; then break; fi
+            started_again=1
+            echo "::warning title=App started again::The app had drawn, but Android left its window transparent after the splash screen. Starting it again, once: $1"
+            "$2"
+            end=$((SECONDS + ${DRAW_LIMIT:-30}))
+        fi
         sleep 0.5
     done
     echo "The screen stayed black: $1" >&2
@@ -186,7 +203,7 @@ sys.exit(black * 2 > len(sample))
 screencap_to() {
     local dir=$1
     local name=$2
-    wait_until_drawn "$dir/$name.png"
+    wait_until_drawn "$dir/$name.png" "${3:-}"
     adb_s exec-out screencap -p > "$dir/$name.png"
     [ -s "$dir/$name.png" ] || { echo "Empty screenshot: $dir/$name.png" >&2; exit 3; }
 }
@@ -251,6 +268,18 @@ open_settings_from_vault() {
     return 3
 }
 
+# Starts the app as after an installation.
+open_signin() {
+    LAST_XML=""
+    adb_s shell pm clear "$pkg" >/dev/null
+    adb_s shell am start -W -n "$pkg/.MainActivity" >/dev/null
+    wait_for_text "$operator_line" 30
+    if [ "$brand" = "krotri" ]; then
+        grep -Fq "EULA" <<<"$LAST_XML" || wait_for_text "EULA" 10
+        grep -Fq "Privacy Policy" <<<"$LAST_XML" || wait_for_text "Privacy Policy" 10
+    fi
+}
+
 capture_profile() {
     local form=$1
     local night=$2
@@ -272,15 +301,8 @@ capture_profile() {
     fi
     sleep 0.3
 
-    LAST_XML=""
-    adb_s shell pm clear "$pkg" >/dev/null
-    adb_s shell am start -W -n "$pkg/.MainActivity" >/dev/null
-    wait_for_text "$operator_line" 30
-    if [ "$brand" = "krotri" ]; then
-        grep -Fq "EULA" <<<"$LAST_XML" || wait_for_text "EULA" 10
-        grep -Fq "Privacy Policy" <<<"$LAST_XML" || wait_for_text "Privacy Policy" 10
-    fi
-    screencap_to "$dir" "01-signin"
+    open_signin
+    screencap_to "$dir" "01-signin" open_signin
 
     # Manual pairing dialog (no Server URL on Krotri)
     tap_text "Enter code manually"

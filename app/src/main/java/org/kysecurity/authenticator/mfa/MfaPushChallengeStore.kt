@@ -7,6 +7,9 @@ import org.json.JSONObject
 import org.kysecurity.authenticator.BuildConfig
 import org.kysecurity.authenticator.pairing.PairedAccount
 
+/** A request for this phone whose expiry does not fit its clock: past already, or further ahead than a server sets it. */
+class ClockMismatch : IllegalArgumentException("The request's expiry does not fit this phone's clock")
+
 object MfaPushChallengeParser {
     const val MAX_EXPIRES_AFTER_MS = 10 * 60 * 1000L
     const val MAX_DECOYS = 3
@@ -19,7 +22,8 @@ object MfaPushChallengeParser {
      * [paired] is the only server a response may be sent to, and the push must name this device and
      * its account: a push for another device or user, or one naming its own server, is refused.
      * Missing or unknown purpose, and an expiry that is absent, past or more than
-     * [MAX_EXPIRES_AFTER_MS] ahead, are refused rather than defaulted or clamped.
+     * [MAX_EXPIRES_AFTER_MS] ahead, are refused rather than defaulted or clamped. The last two throw
+     * [ClockMismatch], and only once everything else in the push was right.
      */
     fun parse(data: Map<String, String>, paired: PairedAccount?, nowMs: Long = System.currentTimeMillis()): MfaChallenge {
         require(paired != null && paired.serverUrl.isNotBlank() && paired.deviceId.isNotBlank()) { "${BuildConfig.BRAND_NAME} is not paired with a server" }
@@ -42,10 +46,9 @@ object MfaPushChallengeParser {
         val purpose = firstOrNull(data, "purpose")
         require(purpose != null && purpose in MfaMessage.PUSH_PURPOSES) { "Unknown push purpose" }
         val expiresAt = firstOrNull(data, "expiresAtEpochMs")?.toLongOrNull()
-        require(expiresAt != null && expiresAt > nowMs) { "Challenge has expired or has no expiry" }
-        require(expiresAt <= nowMs + MAX_EXPIRES_AFTER_MS) { "Challenge expiry is too far ahead" }
+        require(expiresAt != null) { "Challenge has no expiry" }
 
-        return MfaChallenge(
+        val challenge = MfaChallenge(
             challengeId = challengeId,
             matchDigits = matchDigits,
             decoyDigits = decoys,
@@ -56,6 +59,8 @@ object MfaPushChallengeParser {
             pairingId = paired.id,
             deviceId = paired.deviceId,
         )
+        if (expiresAt <= nowMs || expiresAt > nowMs + MAX_EXPIRES_AFTER_MS) throw ClockMismatch()
+        return challenge
     }
 
     private fun first(data: Map<String, String>, vararg keys: String): String =
@@ -83,8 +88,13 @@ class MfaPushChallengeStore(context: Context) {
     // Every read-modify-write holds LOCK, shared by all instances: a push saved while an answer
     // completes must not be cleared by the answer's compare-then-clear.
     fun save(challenge: MfaChallenge) = synchronized(LOCK) {
-        preferences.edit().putString(key(challenge.pairingId), encode(challenge)).apply()
+        preferences.edit().putString(key(challenge.pairingId), encode(challenge)).remove(CLOCK_NOTICE).apply()
     }
+
+    /** Whether a request could not be shown because of this phone's clock. Ends with the next one that can, or when the person closes it. */
+    var clockNotice: Boolean
+        get() = synchronized(LOCK) { preferences.getBoolean(CLOCK_NOTICE, false) }
+        set(value) = synchronized(LOCK) { preferences.edit().putBoolean(CLOCK_NOTICE, value).apply() }
 
     /** [pairingId]'s request, unless it expired or was stored for another pairing. */
     fun load(pairingId: String): MfaChallenge? = synchronized(LOCK) {
@@ -126,6 +136,7 @@ class MfaPushChallengeStore(context: Context) {
 
     private companion object {
         val LOCK = Any()
+        const val CLOCK_NOTICE = "clock_notice"
         fun key(pairingId: String) = "challenge/$pairingId"
     }
 
