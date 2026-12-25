@@ -32,10 +32,23 @@ object VaultKek {
 
     fun hasWrappingKey(): Boolean = runCatching { keyStore().containsAlias(ALIAS) }.getOrDefault(false)
 
-    /** Wraps [plaintext] (at most 190 bytes). Never prompts: this is a public-key operation. */
-    fun wrap(plaintext: ByteArray): ByteArray {
+    /**
+     * Wraps [plaintext] (at most 190 bytes). Never prompts: this is a public-key operation. Only the
+     * private half shows that the key died with the screen lock, so it is tried first and replaced if so.
+     */
+    fun wrap(plaintext: ByteArray): ByteArray = wrap(plaintext, ::decryptCipher)
+
+    /** [tryPrivateKey] is replaced only by the test: current emulators delete such a key instead of leaving it dead. */
+    internal fun wrap(plaintext: ByteArray, tryPrivateKey: (KeyStore.PrivateKeyEntry) -> Unit): ByteArray {
+        val entry = try {
+            entryOrCreate().also(tryPrivateKey)
+        } catch (e: Exception) {
+            if (!isDead(e)) throw e
+            delete()
+            create()
+        }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, softwarePublicKey(), oaepSpec())
+        cipher.init(Cipher.ENCRYPT_MODE, softwarePublicKey(entry), oaepSpec())
         return cipher.doFinal(plaintext)
     }
 
@@ -45,10 +58,9 @@ object VaultKek {
      * single-use: one authentication unwraps one blob.
      */
     fun unwrapCipher(): Cipher = try {
-        Cipher.getInstance(TRANSFORMATION).apply {
-            init(Cipher.DECRYPT_MODE, entryOrCreate().privateKey, oaepSpec())
-        }
-    } catch (e: KeyPermanentlyInvalidatedException) {
+        decryptCipher(entryOrCreate())
+    } catch (e: Exception) {
+        if (!isDead(e)) throw e
         // The screen lock was removed. Drop the dead key so a PIN unlock re-wraps under a new one.
         delete()
         throw IllegalStateException("The screen lock changed. Unlock with your PIN, or reset ${BuildConfig.BRAND_NAME}.", e)
@@ -60,6 +72,14 @@ object VaultKek {
     fun delete() {
         runCatching { keyStore().deleteEntry(ALIAS) }
     }
+
+    private fun decryptCipher(entry: KeyStore.PrivateKeyEntry): Cipher = Cipher.getInstance(TRANSFORMATION).apply {
+        init(Cipher.DECRYPT_MODE, entry.privateKey, oaepSpec())
+    }
+
+    /** Whether Android has given the key up for good. Any other failure may pass, and must not cost the key. */
+    internal fun isDead(failure: Throwable): Boolean =
+        generateSequence(failure) { it.cause }.take(10).any { it is KeyPermanentlyInvalidatedException }
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
@@ -99,7 +119,7 @@ object VaultKek {
      * Re-imports the public key through the default provider. A Keystore-backed public key would
      * route encryption through AndroidKeyStore, which would demand authentication for wrapping too.
      */
-    private fun softwarePublicKey() = entryOrCreate().certificate.publicKey.let {
+    private fun softwarePublicKey(entry: KeyStore.PrivateKeyEntry) = entry.certificate.publicKey.let {
         KeyFactory.getInstance(it.algorithm).generatePublic(X509EncodedKeySpec(it.encoded))
     }
 

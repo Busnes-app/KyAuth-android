@@ -24,7 +24,8 @@
 - On Android 12 to 14 the PIN keeps working after the phone's screen lock is removed. An existing PIN is updated the next time you
   unlock with it. If you use your fingerprint, the app asks you to set the PIN again.
 - The PIN also opens the app on a phone without a screen lock, and the app says that a screen lock should be set.
-- Android's confirmation names the action, the account and the server.
+  It can be switched off only while your fingerprint or screen lock can open the codes too.
+- Android's confirmation names the action, the account and the server, also when a suite app signs in.
 - If a sign-in request does not fit this phone's clock, the app says so and opens the date and time settings. Before, nothing showed.
 - The waiting time after wrong PINs no longer depends on the date and time. After a restart it counts from the start of the phone.
 - Account names in one-time code links keep characters such as `+` and `%`. A link with an unknown algorithm, number of digits or

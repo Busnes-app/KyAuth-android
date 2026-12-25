@@ -51,6 +51,12 @@ class RequestCardTextTest {
         assertEquals("Account: alice\nServer: auth.example", RequestCardText.details(challenge(username = "alice"), null))
     }
 
+    @Test
+    fun aSuiteAppsSignInNamesAccountAndServerToo() {
+        assertEquals("Account: alice\nServer: auth.example:8443", RequestCardText.details("alice", "https://auth.example:8443/idp"))
+        assertEquals("Server: auth.example", RequestCardText.details(null, "https://auth.example"))
+    }
+
     // A legacy push from a pairing that saved no username: no account line, never the phone's name.
     @Test
     fun detailsWithoutAnyUsernameShowOnlyTheServer() {

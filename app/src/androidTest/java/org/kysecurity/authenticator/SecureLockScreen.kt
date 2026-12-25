@@ -15,15 +15,31 @@ import org.junit.rules.ExternalResource
 class SecureLockScreen : ExternalResource() {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val keyguard = instrumentation.targetContext.getSystemService(KeyguardManager::class.java)
-    private var setHere = false
+    var setHere = false
+        private set
 
     override fun before() {
-        if (keyguard.isDeviceSecure) return
+        if (!keyguard.isDeviceSecure) set()
+    }
+
+    /** What the person does in Android's settings. Never for a credential this rule did not set. */
+    fun remove() {
+        check(setHere) { "This device has its own screen lock" }
+        shell("locksettings clear --old $PIN")
+        setHere = false
+        await(secure = false)
+    }
+
+    fun set() {
         shell("locksettings set-pin $PIN")
         setHere = true
+        await(secure = true)
+    }
+
+    private fun await(secure: Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 5_000
-        while (!keyguard.isDeviceSecure) {
-            check(SystemClock.elapsedRealtime() < deadline) { "Could not set a test lock screen PIN" }
+        while (keyguard.isDeviceSecure != secure) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Could not change the test lock screen PIN" }
             SystemClock.sleep(100)
         }
     }

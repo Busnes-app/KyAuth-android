@@ -170,8 +170,30 @@ object AppLockManager {
         }
     }
 
-    fun setPinEnabled(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_PIN_ENABLED, enabled).apply()
+    /** Lets the stored PIN unlock again. One that [pinNeedsRenewal] must be set again instead. */
+    fun enablePin(context: Context, sdk: Int = Build.VERSION.SDK_INT) {
+        check(hasPinSet(context) && !pinNeedsRenewal(context, sdk)) { "Set the PIN again" }
+        savePinEnabled(context, true)
+    }
+
+    /**
+     * Stops the PIN from unlocking. After the screen lock was removed the PIN may be all that still opens
+     * the vault, so the vault key is first wrapped again for the fingerprint or screen lock, under a key that
+     * works. Throws, with the PIN still on, when that is not possible.
+     */
+    @Synchronized
+    fun disablePin(context: Context) {
+        val key = checkNotNull(getVaultKey()) { "Unlock ${BuildConfig.BRAND_NAME} first." }
+        check(persistWrappedKeys(context, key)) { "This phone could not save the change." }
+        savePinEnabled(context, false)
+    }
+
+    private fun savePinEnabled(context: Context, enabled: Boolean) {
+        val prefs = getPrefs(context)
+        if (prefs.edit().putBoolean(KEY_PIN_ENABLED, enabled).commit()) return
+        // A failed commit still changed the prefs in memory.
+        prefs.edit().putBoolean(KEY_PIN_ENABLED, !enabled).commit()
+        error("This phone could not save the change.")
     }
 
     /**

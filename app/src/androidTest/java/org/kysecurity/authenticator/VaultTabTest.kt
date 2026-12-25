@@ -273,7 +273,7 @@ class VaultTabTest {
         MfaPushChallengeStore(context).save(challenge(60_000))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                MainActivity::class.java.getDeclaredMethod("clearPairing").apply { isAccessible = true }.invoke(activity)
+                unpaired(activity)
             }
         }
         assertNull(MfaPushChallengeStore(context).load(PairedAccount.LEGACY_ID))

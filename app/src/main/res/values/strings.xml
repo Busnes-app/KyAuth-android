@@ -26,6 +26,8 @@
     <string name="change_pin">Change PIN</string>
     <string name="enable_pin">Allow PIN unlock</string>
     <string name="enable_pin_explained">The PIN is another way to unlock %1$s, not an extra factor: your fingerprint or screen lock still opens %1$s on its own.</string>
+    <string name="pin_stays_on_title">PIN stays on</string>
+    <string name="pin_stays_on">Without a working fingerprint or screen lock, only the PIN could open your codes.\n\n%1$s</string>
     <string name="pin_renewal">On this Android version, removing the screen lock would also delete the key behind your PIN. Set the PIN again, or unlock with it once, and it will keep opening %1$s.</string>
     <string name="pin_renewal_action">Set PIN again</string>
     <string name="pin_key_gone">Android has deleted the key behind this PIN, probably when the screen lock was removed. The PIN can no longer open %1$s. Use your fingerprint or screen lock, or reset %1$s.</string>
