@@ -28,11 +28,24 @@ object PinFailurePolicy {
     fun mayTry(state: PinFailureState, now: BootTime): Boolean =
         state.failedAttempts < WIPE_AFTER_ATTEMPTS && secondsUntilRetry(state, now) == 0L
 
-    /** How long the phone was off is unknown, so after a restart the waiting time counts from the start of the phone. */
+    /**
+     * [state] with its waiting time in the terms of this start of the phone. How long the phone was off is
+     * unknown, so after a restart it counts from the start; for a count of an older version it starts now.
+     * Store the result: a phone that does not count its restarts would otherwise reach the old time and wait again.
+     */
+    fun current(state: PinFailureState, now: BootTime): PinFailureState {
+        val last = state.lastFailure
+        return when {
+            state.failedAttempts == 0 -> state
+            last == null -> state.copy(lastFailure = now)
+            last.bootCount != now.bootCount || last.elapsedSeconds > now.elapsedSeconds -> state.copy(lastFailure = BootTime(now.bootCount, 0))
+            else -> state
+        }
+    }
+
     fun secondsUntilRetry(state: PinFailureState, now: BootTime): Long {
-        val delay = delaySeconds(state.failedAttempts)
-        val since = state.lastFailure?.takeIf { it.bootCount == now.bootCount && it.elapsedSeconds <= now.elapsedSeconds }
-        return (delay - (now.elapsedSeconds - (since?.elapsedSeconds ?: 0))).coerceAtLeast(0)
+        val since = current(state, now).lastFailure ?: return 0
+        return (delaySeconds(state.failedAttempts) - (now.elapsedSeconds - since.elapsedSeconds)).coerceAtLeast(0)
     }
 
     fun attemptsRemaining(state: PinFailureState): Int =

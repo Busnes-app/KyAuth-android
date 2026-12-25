@@ -269,17 +269,28 @@ class RequestsReachThePhoneTest {
             assertTrue(requests.clockNotice)
             assertTrue(notified())
         }
-        notifications.cancelAll()
+        fun gone(): Boolean {
+            val until = android.os.SystemClock.elapsedRealtime() + 3_000
+            while (notifications.activeNotifications.any { it.id == IncomingPush.CLOCK_NOTIFICATION_ID }) {
+                if (android.os.SystemClock.elapsedRealtime() > until) return false
+                android.os.SystemClock.sleep(50)
+            }
+            return true
+        }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 assertTrue(title in texts(activity.window.decorView))
+                assertTrue(title in settings(activity))
                 button(activity.window.decorView, context.getString(R.string.clock_notice_close)).performClick()
             }
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             scenario.onActivity { assertFalse(title in texts(it.window.decorView)) }
+            assertTrue(gone())
         }
         IncomingPush.handle(context, push(-1_000), paired)
+        assertTrue(notified())
         lockedWithPinAndRequestAfterNotice(title)
+        assertTrue(gone())
         // A push that is wrong in anything else stays silent.
         requests.clearAll()
         IncomingPush.handle(context, push(-1_000, "deviceId" to "someone else"), paired)
@@ -313,6 +324,7 @@ class RequestsReachThePhoneTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             for ((outcome, text) in listOf(
                 DeviceRevokeClient.Outcome.CLOCK_WRONG to R.string.unpair_clock_wrong,
+                DeviceRevokeClient.Outcome.KEY_REFUSED to R.string.unpair_key_refused,
                 DeviceRevokeClient.Outcome.FAILED to R.string.unpair_unanswered,
             )) {
                 scenario.onActivity { activity ->
@@ -336,17 +348,13 @@ class RequestsReachThePhoneTest {
     }
 
     @Test fun aConfirmedUnpairNeedsNoSecondQuestion() {
-        for (outcome in listOf(DeviceRevokeClient.Outcome.REVOKED, DeviceRevokeClient.Outcome.ALREADY_REMOVED)) {
-            unlock() // closing a window locks the app
-            PairingStore(context).save(paired)
-            makeTestDeviceKey(paired.keyId)
-            shown { activity ->
-                revoked(activity, outcome)
-                assertTrue(dialogs(activity).isEmpty())
-            }
-            assertEquals(emptyList<PairedAccount>(), PairingStore(context).accounts())
-            assertNull(DeviceSigningKey.existingPublicKeyBase64(paired.keyId))
+        makeTestDeviceKey(paired.keyId)
+        shown { activity ->
+            revoked(activity, DeviceRevokeClient.Outcome.REVOKED)
+            assertTrue(dialogs(activity).isEmpty())
         }
+        assertEquals(emptyList<PairedAccount>(), PairingStore(context).accounts())
+        assertNull(DeviceSigningKey.existingPublicKeyBase64(paired.keyId))
     }
 
     // --- other apps' windows

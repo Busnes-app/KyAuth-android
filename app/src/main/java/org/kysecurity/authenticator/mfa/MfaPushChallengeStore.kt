@@ -93,8 +93,8 @@ class MfaPushChallengeStore(context: Context) {
 
     /** Whether a request could not be shown because of this phone's clock. Ends with the next one that can, or when the person closes it. */
     var clockNotice: Boolean
-        get() = preferences.getBoolean(CLOCK_NOTICE, false)
-        set(value) = preferences.edit().putBoolean(CLOCK_NOTICE, value).apply()
+        get() = synchronized(LOCK) { preferences.getBoolean(CLOCK_NOTICE, false) }
+        set(value) = synchronized(LOCK) { preferences.edit().putBoolean(CLOCK_NOTICE, value).apply() }
 
     /** [pairingId]'s request, unless it expired or was stored for another pairing. */
     fun load(pairingId: String): MfaChallenge? = synchronized(LOCK) {

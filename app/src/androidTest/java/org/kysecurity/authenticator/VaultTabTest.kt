@@ -400,6 +400,12 @@ class VaultTabTest {
                     assertFalse(secret.isShown)
                     assertTrue(form.filterIsInstance<TextView>().none { entry.secretBase32 in it.text })
                     val show = form.filterIsInstance<Button>().single { it.text.toString() == activity.getString(R.string.show_secret) }
+                    val unlocked = AppLockManager::class.java.getDeclaredField("isUnlocked").apply { isAccessible = true }
+                    unlocked.set(AppLockManager, false) // locked, with this dialog not closed yet
+                    show.performClick()
+                    assertEquals("", secret.text.toString())
+                    assertEquals(View.GONE, secret.visibility)
+                    unlocked.set(AppLockManager, true)
                     show.performClick()
                     assertEquals(entry.secretBase32, secret.text.toString())
                     assertEquals(View.VISIBLE, secret.visibility)
@@ -423,11 +429,11 @@ class VaultTabTest {
                 scenario.onActivity { activity ->
                     val code = views(activity.window.decorView).filterIsInstance<TextView>().single { Regex("\\d{3} \\d{3}").matches(it.text) }
                     assertTrue(code.isAccessibilityDataSensitive)
-                    for ((open, argument) in listOf("showEditTotpDialog" to entry, "showAddTotpDialog" to null, "showSetPinDialog" to null)) {
+                    for ((open, argument) in listOf("showEditTotpDialog" to entry, "showAddTotpDialog" to null, "showSetPinDialog" to null, "showManualPairingDialog" to null)) {
                         val method = MainActivity::class.java.declaredMethods.single { it.name == open }.apply { isAccessible = true }
                         if (argument == null) method.invoke(activity) else method.invoke(activity, argument)
                         val inputs = views(checkNotNull(dialog(activity).window).decorView).filterIsInstance<EditText>()
-                            .filter { "Secret" in it.hint || "PIN" in it.hint }
+                            .filter { "Secret" in it.hint || "PIN" in it.hint || "Token" in it.hint }
                         assertTrue(open, inputs.isNotEmpty() && inputs.all { it.isAccessibilityDataSensitive })
                         dialog(activity).dismiss()
                         // Android reports the dismissal only after this block.

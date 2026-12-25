@@ -99,13 +99,16 @@ object AppLockManager {
     fun pinNeedsRenewal(context: Context, sdk: Int = Build.VERSION.SDK_INT): Boolean =
         hasPinSet(context) && pinPeppers(context) != PinPeppers.LASTING && PinPeppers.forSdk(sdk) == PinPeppers.LASTING
 
-    fun getFailureState(context: Context): PinFailureState {
+    /** The wrong PINs so far, with [PinFailurePolicy.current] applied and stored. */
+    @Synchronized
+    fun getFailureState(context: Context, now: BootTime = BootTime.now(context)): PinFailureState {
         val prefs = getPrefs(context)
-        return PinFailureState(
+        val stored = PinFailureState(
             failedAttempts = prefs.getInt(KEY_FAILED_ATTEMPTS, 0),
             lastFailure = if (!prefs.contains(KEY_FAILED_AT_BOOT)) null
                 else BootTime(prefs.getInt(KEY_FAILED_AT_BOOT, 0), prefs.getLong(KEY_FAILED_AT_ELAPSED_SEC, 0)),
         )
+        return PinFailurePolicy.current(stored, now).also { if (it != stored) saveFailureState(context, it) }
     }
 
     /** Written synchronously: an attempt must be durably counted before the caller learns the result. */
@@ -242,7 +245,7 @@ object AppLockManager {
         now: BootTime = BootTime.now(context),
         sdk: Int = Build.VERSION.SDK_INT,
     ): Boolean {
-        val state = getFailureState(context)
+        val state = getFailureState(context, now)
         if (!PinFailurePolicy.mayTry(state, now)) {
             return false
         }

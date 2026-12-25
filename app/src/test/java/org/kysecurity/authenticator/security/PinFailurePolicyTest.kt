@@ -34,7 +34,15 @@ class PinFailurePolicyTest {
     }
 
     @Test fun `a count from an older version still waits`() {
-        assertEquals(20, PinFailurePolicy.secondsUntilRetry(PinFailureState(3), BootTime(3, 10)))
-        assertTrue(PinFailurePolicy.mayTry(PinFailureState(3), BootTime(3, 30)))
+        val state = PinFailurePolicy.current(PinFailureState(3), BootTime(3, 9_000)) // the phone has long been on
+        assertEquals(30, PinFailurePolicy.secondsUntilRetry(state, BootTime(3, 9_000)))
+        assertTrue(PinFailurePolicy.mayTry(state, BootTime(3, 9_030)))
+        assertEquals(PinFailureState(), PinFailurePolicy.current(PinFailureState(), BootTime(3, 9_000)))
+    }
+
+    @Test fun `a phone that does not count its restarts waits once`() {
+        val restarted = PinFailurePolicy.current(failed(4, BootTime(0, 50_000)), BootTime(0, 10))
+        assertEquals(290, PinFailurePolicy.secondsUntilRetry(restarted, BootTime(0, 10)))
+        for (later in listOf(300L, 50_000L, 50_010L)) assertTrue(PinFailurePolicy.mayTry(restarted, BootTime(0, later)))
     }
 }

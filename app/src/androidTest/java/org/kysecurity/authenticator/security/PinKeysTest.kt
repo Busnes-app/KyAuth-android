@@ -63,12 +63,25 @@ class PinKeysTest {
         val on = BootTime(5, 10_000)
         assertFalse(AppLockManager.unlockWithPin(context, "135790", now = on))
         assertFalse(AppLockManager.unlockWithPin(context, "135790", now = on))
-        assertEquals(PinFailureState(2, on), AppLockManager.getFailureState(context))
+        assertEquals(PinFailureState(2, on), AppLockManager.getFailureState(context, on))
         assertFalse(AppLockManager.unlockWithPin(context, PIN, now = on.copy(elapsedSeconds = 10_004)))
         assertFalse(AppLockManager.unlockWithPin(context, PIN, now = BootTime(6, 4))) // restarted
         assertTrue(AppLockManager.unlockWithPin(context, PIN, now = BootTime(6, 5)))
         assertEquals(PinFailureState(), AppLockManager.getFailureState(context))
         assertTrue(BootTime.now(context).let { it.bootCount > 0 && it.elapsedSeconds > 0 })
+    }
+
+    @Test fun aWaitFromAnOlderVersionStartsAnewOnce() {
+        context.getSharedPreferences("app_lock", Context.MODE_PRIVATE).edit()
+            .putInt("failed_attempts", 4).putLong("retry_after_epoch_sec", System.currentTimeMillis() / 1000 + 250).commit()
+        val first = BootTime(5, 10_000)
+        val later = BootTime(5, 10_100)
+        assertEquals(PinFailureState(4, first), AppLockManager.getFailureState(context, first))
+        assertEquals(PinFailureState(4, first), AppLockManager.getFailureState(context, later)) // not again
+        assertEquals(200, PinFailurePolicy.secondsUntilRetry(AppLockManager.getFailureState(context, later), later))
+        // After a restart it is stored too, so the old time can't come round again.
+        assertEquals(PinFailureState(4, BootTime(5, 0)), AppLockManager.getFailureState(context, BootTime(5, 10)))
+        assertEquals(PinFailureState(4, BootTime(5, 0)), AppLockManager.getFailureState(context, first))
     }
 
     @Test fun aPinThatNeedsNothingMovedKeepsItsKeys() {

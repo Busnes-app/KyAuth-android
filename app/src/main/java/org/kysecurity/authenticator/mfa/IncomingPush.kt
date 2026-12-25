@@ -25,6 +25,8 @@ object IncomingPush {
     internal const val CHANNEL_ID = "kyauth_mfa_push"
     private const val RECONNECT_NOTIFICATION_ID = 1
     internal const val CLOCK_NOTIFICATION_ID = 2
+    /** The clock notice and its notification come and go together. */
+    private val CLOCK = Any()
     /** Fields KyIdentity puts only in sealed pushes; the parser reads the username under both keys. */
     private val SEALED_ONLY = setOf("username", "user")
 
@@ -37,7 +39,10 @@ object IncomingPush {
             if (it is ClockMismatch) tellAboutClock(context)
             return
         }
-        MfaPushChallengeStore(context).save(challenge.copy(sealedToKey = sealedToKey))
+        synchronized(CLOCK) {
+            MfaPushChallengeStore(context).save(challenge.copy(sealedToKey = sealedToKey)) // ends the clock notice
+            NotificationManagerCompat.from(context).cancel(CLOCK_NOTIFICATION_ID)
+        }
         notify(context, challenge.challengeId.hashCode(), "${BuildConfig.BRAND_NAME} sign-in request", "Tap to review the sign-in request.")
     }
 
@@ -142,9 +147,14 @@ object IncomingPush {
     fun notifyReconnect(context: Context) =
         notify(context, RECONNECT_NOTIFICATION_ID, "Reconnect sign-in requests", "Open ${BuildConfig.BRAND_NAME} to keep receiving sign-in requests.")
 
-    private fun tellAboutClock(context: Context) {
+    private fun tellAboutClock(context: Context) = synchronized(CLOCK) {
         MfaPushChallengeStore(context).clockNotice = true
         notify(context, CLOCK_NOTIFICATION_ID, context.getString(R.string.clock_notice_title), context.getString(R.string.clock_notification))
+    }
+
+    fun closeClockNotice(context: Context) = synchronized(CLOCK) {
+        MfaPushChallengeStore(context).clockNotice = false
+        NotificationManagerCompat.from(context).cancel(CLOCK_NOTIFICATION_ID)
     }
 
     fun ensureChannel(context: Context) {

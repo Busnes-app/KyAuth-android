@@ -484,6 +484,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         column.addView(brand(BuildConfig.BRAND_NAME))
+        renderClockNotice(column) // while adding a server
         column.addView(title("Connect your account"))
         column.addView(message("Scan the 90-second QR code from ${BuildConfig.IDENTITY_NAME}. The pairing credential is used once and never stored."))
 
@@ -1766,8 +1767,7 @@ class MainActivity : AppCompatActivity() {
 
     /** A request arrived that this phone's clock speaks against. Nothing else would explain why it never showed. */
     private fun renderClockNotice(container: LinearLayout) {
-        val requests = MfaPushChallengeStore(this)
-        if (demo || !requests.clockNotice || (store.accounts().isEmpty() && store.pending().isEmpty())) return
+        if (demo || !MfaPushChallengeStore(this).clockNotice || (store.accounts().isEmpty() && store.pending().isEmpty())) return
         container.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBackground()
@@ -1781,7 +1781,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }, fullWidthParams(bottom = 6))
             addView(ghostButton(getString(R.string.clock_notice_close)).apply {
-                setOnClickListener { requests.clockNotice = false } // the store's observer renders again
+                setOnClickListener { IncomingPush.closeClockNotice(this@MainActivity) } // the store's observer renders again
             }, fullWidthParams())
         }, fullWidthParams(bottom = 16))
     }
@@ -1955,6 +1955,7 @@ class MainActivity : AppCompatActivity() {
     // ==========================================
 
     private fun renderSettingsTab(container: LinearLayout, account: PairedAccount?) {
+        renderClockNotice(container)
         val sections = mutableListOf<View>()
 
         val appearanceSection = settingsCard()
@@ -2832,8 +2833,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onRevokeAnswer(outcome: DeviceRevokeClient.Outcome, account: PairedAccount, key: String?) = when (outcome) {
-        DeviceRevokeClient.Outcome.REVOKED, DeviceRevokeClient.Outcome.ALREADY_REMOVED, DeviceRevokeClient.Outcome.REQUIRED_FACTOR -> finishUnpair(outcome, account, key)
-        DeviceRevokeClient.Outcome.CLOCK_WRONG, DeviceRevokeClient.Outcome.FAILED -> confirmUnpairHereOnly(outcome, account, key)
+        DeviceRevokeClient.Outcome.REVOKED, DeviceRevokeClient.Outcome.REQUIRED_FACTOR -> finishUnpair(outcome, account, key)
+        DeviceRevokeClient.Outcome.CLOCK_WRONG, DeviceRevokeClient.Outcome.KEY_REFUSED, DeviceRevokeClient.Outcome.FAILED -> confirmUnpairHereOnly(outcome, account, key)
     }
 
     /**
@@ -2849,7 +2850,11 @@ class MainActivity : AppCompatActivity() {
     private fun confirmUnpairHereOnly(outcome: DeviceRevokeClient.Outcome, account: PairedAccount, key: String?) {
         if (isFinishing || isDestroyed || account !in store.accounts()) return
         if (!mayAskToUnpair()) return toast(STILL_PAIRED)
-        val question = if (outcome == DeviceRevokeClient.Outcome.CLOCK_WRONG) R.string.unpair_clock_wrong else R.string.unpair_unanswered
+        val question = when (outcome) {
+            DeviceRevokeClient.Outcome.CLOCK_WRONG -> R.string.unpair_clock_wrong
+            DeviceRevokeClient.Outcome.KEY_REFUSED -> R.string.unpair_key_refused
+            else -> R.string.unpair_unanswered
+        }
         AlertDialog.Builder(this)
             .setTitle("Still paired")
             .setMessage(branded(question) + "\n\n" + branded(R.string.unpair_here_only))
@@ -2889,9 +2894,8 @@ class MainActivity : AppCompatActivity() {
         }
         when (outcome) {
             DeviceRevokeClient.Outcome.REVOKED -> toast("Removed from ${BuildConfig.IDENTITY_NAME}")
-            DeviceRevokeClient.Outcome.ALREADY_REMOVED -> toast("This phone was already removed from ${BuildConfig.IDENTITY_NAME}")
             DeviceRevokeClient.Outcome.REQUIRED_FACTOR -> notice("Still paired", R.string.unpair_required_factor)
-            DeviceRevokeClient.Outcome.CLOCK_WRONG, DeviceRevokeClient.Outcome.FAILED -> notice("Unpaired on this phone", R.string.unpair_not_revoked)
+            DeviceRevokeClient.Outcome.CLOCK_WRONG, DeviceRevokeClient.Outcome.KEY_REFUSED, DeviceRevokeClient.Outcome.FAILED -> notice("Unpaired on this phone", R.string.unpair_not_revoked)
         }
     }
 

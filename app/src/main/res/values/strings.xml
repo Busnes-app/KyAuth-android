@@ -19,6 +19,7 @@
     <string name="unpair_not_revoked" tools:ignore="StringFormatCount">%2$s did not confirm the removal, so it may still list this phone. Remove it on your %2$s devices page.</string>
     <string name="unpair_unanswered" tools:ignore="StringFormatCount">%2$s did not confirm the removal, so this phone is still paired. Try again later.</string>
     <string name="unpair_clock_wrong" tools:ignore="StringFormatCount">This phone\'s clock seems to be wrong, so %2$s did not accept the request. This phone is still paired. Set the time, then unpair again.</string>
+    <string name="unpair_key_refused" tools:ignore="StringFormatCount">%2$s still lists this phone but did not accept its key, so this phone is still paired. If you remove the pairing here, remove this phone on your %2$s devices page too.</string>
     <string name="unpair_here_only" tools:ignore="StringFormatCount">You can also remove the pairing from this phone only. %2$s may then still ask for this phone: if it is your only factor, you need a recovery code or an administrator to sign in.</string>
     <string name="reset_kyauth">Reset %1$s</string>
     <string name="reset_kyauth_message" tools:ignore="StringFormatCount">Erases every code, the PIN and the pairing on this phone. It cannot be undone. Remove this phone on your %2$s devices page afterwards, then pair again.</string>

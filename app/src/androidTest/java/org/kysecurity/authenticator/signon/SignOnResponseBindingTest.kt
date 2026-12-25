@@ -105,6 +105,17 @@ class SignOnResponseBindingTest {
         assertEquals(0, it.calls.get()) // the prompt is showing; closing it answers "cancelled"
     }
 
+    @Test
+    fun onlyAccessibilityToolsReachTheQuestion() {
+        org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 34)
+        openWhilePairedAs(asked) { _, scenario, _ ->
+            scenario.onActivity { activity ->
+                val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup
+                assertTrue((0 until content.childCount).all { content.getChildAt(it).isAccessibilityDataSensitive })
+            }
+        }
+    }
+
     private fun call(activity: SignOnActivity, name: String, vararg args: Pair<Class<*>, Any?>): Any? =
         SignOnActivity::class.java.getDeclaredMethod(name, *args.map { it.first }.toTypedArray())
             .apply { isAccessible = true }.invoke(activity, *args.map { it.second }.toTypedArray())

@@ -39,7 +39,7 @@ class DeviceRevokeClientTest {
 
     @Test
     fun aKeyTheServerNoLongerAcceptsIsAlreadyRemoved() {
-        assertEquals(Outcome.ALREADY_REMOVED, DeviceRevokeClient.outcome(401, """{"error":"device_authentication_failed"}"""))
+        assertEquals(Outcome.KEY_REFUSED, DeviceRevokeClient.outcome(401, """{"error":"device_authentication_failed"}"""))
         for (other in listOf("", "not json", "{}", """{"error":"unauthorized"}""")) assertEquals(Outcome.FAILED, DeviceRevokeClient.outcome(401, other))
         assertEquals(Outcome.FAILED, DeviceRevokeClient.outcome(403, """{"error":"device_authentication_failed"}"""))
     }
