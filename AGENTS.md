@@ -97,7 +97,7 @@ An aborted/incomplete bundle never establishes a pass. Gate negative controls:
 `python3 scripts/test-native-tls-gate.py`.
 After the tests CI takes the screenshots with `scripts/capture-screenshots-ci.sh`. It repeats
 only that step, once, and only if the emulator was lost (a "Screenshots repeated" warning says
-so); any other failure, and every failing test, fails the job at once. `capture-screenshots.sh`
+so). It always restarts the emulator first, also when that answers again; any other failure, and every failing test, fails the job at once. `capture-screenshots.sh`
 waits until a screen is really drawn. If Android left the first window transparent (alpha 0) after the
 splash screen, it starts the app again, once per run (an "App started again" warning says so). A screen that
 stays black, or shows the wrong text, ends with exit code 3 and is never repeated, and neither is a crash of

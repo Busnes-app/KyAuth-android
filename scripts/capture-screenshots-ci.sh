@@ -76,16 +76,16 @@ fi
 echo "The emulator was lost while the screenshots were taken ($reason)."
 timeout 15 adb kill-server
 timeout 15 adb start-server
-if ! wait_until_it_answers "$adb_wait"; then
-    echo "Restarting adb did not help; restarting the emulator."
-    restart_emulator || { echo "The emulator did not come back." >&2; cat "${RUNNER_TEMP:-/tmp}/emulator-restart.log" >&2; exit 1; }
-else
+if wait_until_it_answers "$adb_wait"; then
     against=$(crashed)
     if [ -n "$against" ]; then
         echo "The emulator is back, but $against, so the screenshots are not repeated." >&2
         exit "$status"
     fi
 fi
+# Also when it answers again: an emulator that was lost once can be lost again seconds later.
+echo "Restarting the emulator."
+restart_emulator || { echo "The emulator did not come back." >&2; cat "${RUNNER_TEMP:-/tmp}/emulator-restart.log" >&2; exit 1; }
 echo "::warning title=Screenshots repeated::The emulator was lost while the screenshots were taken ($reason). Repeating only that step, once."
 capture
 status=$?

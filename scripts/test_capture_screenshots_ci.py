@@ -84,10 +84,10 @@ fi
         self.assertIn("Timed out waiting for text", result.stderr)
         self.assertEqual([], self.lines("adb-restarts"))
 
-    def test_an_offline_device_is_repeated_after_an_adb_restart(self):
+    def test_an_emulator_that_answers_after_an_adb_restart_is_started_again_too(self):
         self.set("adb-restart-helps")
         self.assert_result(self.run_with('echo offline >"$S/device"; echo "adb: device offline" >&2; exit 1'), 0, 2, True)
-        self.assertEqual([], self.lines("emulators"))
+        self.assertEqual(1, len(self.lines("emulators")))
 
     def test_a_wrong_screen_is_never_repeated_even_if_the_connection_was_lost(self):
         self.set("adb-restart-helps")
@@ -106,6 +106,7 @@ fi
                 result = self.run_with(f'echo "{line}" >>"$S/crashes"; echo 2 >"$S/connection"; exit 255')
                 self.assert_result(result, 255, 1, False)
                 self.assertIn("the app crashed", result.stderr)
+                self.assertEqual([], self.lines("emulators"))
 
     def test_other_crashes_do_not_stop_the_repeat(self):
         self.set("crashes", "E AndroidRuntime: Process: org.kysecurity.authenticator, PID: 1 (before the screenshots)")
@@ -120,6 +121,7 @@ fi
 
     def test_a_connection_that_came_back_by_itself_is_repeated(self):
         self.assert_result(self.run_with('echo 2 >"$S/connection"; exit 255'), 0, 2, True)
+        self.assertEqual(1, len(self.lines("emulators")))
 
     def test_a_dead_emulator_is_started_again(self):
         self.assert_result(self.run_with('echo offline >"$S/device"; echo "adb: device offline" >&2; exit 1'), 0, 2, True)
