@@ -14,6 +14,9 @@ object DeviceRevokeClient {
         /** This phone is the account's last factor its enrollment policy requires; KyIdentity kept it. */
         REQUIRED_FACTOR,
 
+        /** The server refused the time in the request, so this phone's clock is most likely wrong. */
+        CLOCK_WRONG,
+
         /** Unreachable, refused, or a server too old for the route. */
         FAILED,
     }
@@ -35,6 +38,7 @@ object DeviceRevokeClient {
     internal fun outcome(status: Int, body: String): Outcome = when {
         status in 200..299 -> Outcome.REVOKED
         status == 409 && runCatching { JSONObject(body).optString("error") }.getOrNull() == "required_factor" -> Outcome.REQUIRED_FACTOR
+        status == 400 && runCatching { JSONObject(body).optString("error") }.getOrNull() == "stale_request" -> Outcome.CLOCK_WRONG
         else -> Outcome.FAILED
     }
 }

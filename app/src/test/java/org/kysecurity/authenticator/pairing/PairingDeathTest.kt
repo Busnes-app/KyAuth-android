@@ -236,6 +236,42 @@ class PairingDeathTest {
         assertEquals(!BuildConfig.HAS_FCM, restarted.died().started().push().refreshPending(ID))
     }
 
+    /** Stopped anywhere, an unpair leaves the whole pairing or nothing of it: never a pairing without its key. */
+    @Test fun duringAnUnpair() {
+        val writes = unpairing { true }
+        assertTrue(writes >= 3) // so the hooks are in place
+        for (bad in 1..writes) {
+            unpairing { it != bad }
+            unpairing { it < bad }
+        }
+    }
+
+    private fun unpairing(reachesFile: (Int) -> Boolean): Int {
+        fresh { register() }
+        val whole = phone.working(A)
+        var writes = 0
+        val deaths = mutableListOf(phone.died())
+        val now: () -> Unit = { deaths += phone.died() }
+        for (prefs in listOf(phone.pairingPrefs, phone.pushPrefs)) {
+            prefs.reachesFile = { reachesFile(++writes) }
+            prefs.onCommit = now
+        }
+        phone.onDelete = { now(); true }
+        val done = runCatching { phone.unpair(ID) }.isSuccess
+        phone.onDelete = { true }
+        assertEquals(done, phone.store.accounts().isEmpty())
+        for ((step, dead) in (deaths + phone.died()).withIndex()) {
+            val again = dead.started()
+            if (again.store.accounts().isNotEmpty()) {
+                assertEquals("step $step", whole, again.working(A))
+            } else {
+                assertTrue("step $step", again.keystore.isEmpty())
+                assertTrue("step $step: ${again.pushPrefs.all.keys}", again.push().ids().isEmpty())
+            }
+        }
+        return writes
+    }
+
     @Test fun whileThePersonRemovesAPendingPairing() {
         dieEverywhere("removed", { register(); register("v", arrived = false, answered = false) }) {
             phone.store.dropPending(phone.store.pending().map { it.keyId })
@@ -243,5 +279,26 @@ class PairingDeathTest {
         }
         assertEquals("u", phone.store.accounts().single().userId)
         assertFalse(phone.pushPrefs.all.keys.any { "/next/" in it })
+    }
+
+    /** Stopped anywhere, the removal of a first pairing still ends its push registration. A refused one keeps it for the next try. */
+    @Test fun whileThePersonRemovesAnUnconfirmedFirstPairing() {
+        val endpoint = PushCredential(PushCredential.UNIFIED_PUSH, "https://push.example/1", "p", "a")
+        fresh {
+            phone.push().endpointChanged(ID, paired = false, endpoint = endpoint)
+            assertThrows(PairingRefused::class.java) { phone.pair(A, "dev-u") { throw PairingRefused("expired") } }
+            assertEquals(setOf(ID), phone.died().started().push().ids().toSet())
+            register(arrived = false, answered = false)
+        }
+        val deaths = mutableListOf<Phone>()
+        for (prefs in listOf(phone.pairingPrefs, phone.pushPrefs)) prefs.onCommit = { deaths += phone.died() }
+        phone.store.dropPending(phone.store.pending().map { it.keyId })
+        phone.started()
+        assertTrue(deaths.size >= 2) // so the hooks are in place
+        for ((step, dead) in (deaths + phone).withIndex()) {
+            val again = dead.started()
+            assertEquals("step $step", emptyList<PendingPairing>(), again.store.pending())
+            assertTrue("step $step: ${again.pushPrefs.all.keys}", again.push().ids().isEmpty())
+        }
     }
 }

@@ -8,6 +8,9 @@ import java.net.URI
 sealed class MfaResponseResult {
     data class Success(val approved: Boolean, val deviceId: String) : MfaResponseResult()
     data class Error(val message: String) : MfaResponseResult()
+
+    /** The server can't take an answer to this request any more: answered elsewhere, expired or withdrawn. */
+    data object Ended : MfaResponseResult()
 }
 
 class MfaResponseClient {
@@ -49,6 +52,7 @@ class MfaResponseClient {
         response: JSONObject,
         challengeId: String,
     ): MfaResponseResult {
+        if (responseCode == 400 && response.opt("error") == "challenge_error") return MfaResponseResult.Ended
         if (responseCode !in 200..299) {
             val errorMsg = response.optString(
                 "error_description",

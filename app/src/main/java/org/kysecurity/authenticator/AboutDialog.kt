@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.net.toUri
 import java.util.Calendar
+import org.kysecurity.authenticator.security.hideOverlays
 
 fun showAboutDialog(activity: Activity) {
     fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
@@ -140,6 +141,7 @@ fun showAboutDialog(activity: Activity) {
         setColor(panelColor)
         setStroke(dp(1), borderColor)
     }
+    dialog.window?.let(::hideOverlays)
     dialog.window?.setBackgroundDrawable(dialogBackground)
     dialog.setOnShowListener {
         dialog.window?.setBackgroundDrawable(dialogBackground)

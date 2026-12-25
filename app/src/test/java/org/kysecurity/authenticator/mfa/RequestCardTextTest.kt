@@ -51,11 +51,27 @@ class RequestCardTextTest {
         assertEquals("Account: alice\nServer: auth.example", RequestCardText.details(challenge(username = "alice"), null))
     }
 
+    @Test
+    fun aSuiteAppsSignInNamesAccountAndServerToo() {
+        assertEquals("Account: alice\nServer: auth.example:8443", RequestCardText.details("alice", "https://auth.example:8443/idp"))
+        assertEquals("Server: auth.example", RequestCardText.details(null, "https://auth.example"))
+    }
+
     // A legacy push from a pairing that saved no username: no account line, never the phone's name.
     @Test
     fun detailsWithoutAnyUsernameShowOnlyTheServer() {
         val details = RequestCardText.details(challenge(), null)
         assertEquals("Server: auth.example", details)
         assertFalse(details.contains("User"))
+    }
+
+    @Test
+    fun theSystemPromptSaysWhatIsApproved() {
+        val signIn = challenge(username = "alice")
+        assertEquals("Approve sign-in match 42", RequestCardText.prompt(signIn, approve = true, "42"))
+        assertEquals("Deny sign-in request", RequestCardText.prompt(signIn, approve = false, ""))
+        val stepUp = signIn.copy(purpose = "step_up")
+        assertEquals("Approve sensitive action match 42", RequestCardText.prompt(stepUp, approve = true, "42"))
+        assertEquals("Deny sensitive action request", RequestCardText.prompt(stepUp, approve = false, ""))
     }
 }

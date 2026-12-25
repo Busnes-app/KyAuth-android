@@ -62,4 +62,14 @@ class MfaResponseClientTest {
         assertEquals("dev-9", (result as MfaResponseResult.Success).deviceId)
         assertTrue(result.approved)
     }
+
+    // KyIdentity's one answer for a request that is gone, expired, withdrawn or answered already.
+    @Test
+    fun parseResponse_knowsARequestThatEnded() {
+        val body = JSONObject("""{"error":"challenge_error","error_description":"Challenge could not be answered"}""")
+        assertEquals(MfaResponseResult.Ended, client.parseResponse(400, body, "ch-1"))
+        for ((status, other) in listOf(502 to body, 400 to JSONObject("""{"error":"invalid_request"}"""), 400 to JSONObject("{}"))) {
+            assertTrue("$status $other", client.parseResponse(status, other, "ch-1") is MfaResponseResult.Error)
+        }
+    }
 }

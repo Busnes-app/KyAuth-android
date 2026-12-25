@@ -216,15 +216,15 @@ class PushStore internal constructor(
         preferences.edit().putCredential("fcm", null).commit()
     }
 
-    /** Deletes every piece of [id]'s state, its FCM keys included. */
+    /** Deletes every piece of [id]'s state, its FCM keys included. Throws when that did not reach storage. */
     fun forget(id: String): Unit = synchronized(LOCK) {
-        preferences.edit().removeAll("$id/").commit()
+        check(preferences.edit().removeAll("$id/").commit()) { "This phone could not save the change." }
     }
 
     fun forgetRegistration(id: String) = preferences.edit()
         .putCredential("$id/registered", null)
         .remove("$id/refresh_pending")
-        .apply()
+        .commit()
 
     /**
      * Moves the single-pairing layout of older builds to per-id keys, in one commit. The endpoint

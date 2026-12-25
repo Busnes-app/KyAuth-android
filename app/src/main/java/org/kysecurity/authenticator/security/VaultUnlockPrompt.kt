@@ -68,6 +68,7 @@ object VaultUnlockPrompt {
         signature: Signature,
         onAuthenticated: (Signature) -> Unit,
         onFailed: (String) -> Unit,
+        description: String? = null,
     ) {
         val prompt = BiometricPrompt(
             activity,
@@ -95,6 +96,7 @@ object VaultUnlockPrompt {
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle(BuildConfig.BRAND_NAME)
             .setSubtitle(subtitle)
+            .setDescription(description)
             .setAllowedAuthenticators(AUTHENTICATORS)
             .build()
 

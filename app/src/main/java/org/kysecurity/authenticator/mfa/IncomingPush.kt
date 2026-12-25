@@ -22,7 +22,7 @@ import org.kysecurity.authenticator.pairing.PushStore
 
 /** The one receive path for every push transport: parse, save, notify. */
 object IncomingPush {
-    private const val CHANNEL_ID = "kyauth_mfa_push"
+    internal const val CHANNEL_ID = "kyauth_mfa_push"
     private const val RECONNECT_NOTIFICATION_ID = 1
     /** Fields KyIdentity puts only in sealed pushes; the parser reads the username under both keys. */
     private val SEALED_ONLY = setOf("username", "user")

@@ -15,6 +15,18 @@
 - If this phone's device key is missing, answering a request says to pair again. It no longer creates a key the server doesn't know.
   If Android can't read the key just then, the app says to try again and keeps the pairing.
 - The pairing question shows the user ID, and the server must confirm the account shown.
+- Android's question about notifications comes right after pairing. Settings says when notifications are off and opens the page to allow them.
+- Every account in Settings has "Reconnect sign-in requests". The app also notices at each start if its Firebase address changed.
+- The lock screen scrolls and stays above the keyboard. A sign-in request no longer hides the PIN, and one that was already
+  answered or has expired leaves the screen when you try to answer it.
+- If the server does not confirm an unpair, the phone stays paired. You can try again, or remove the pairing from this phone only.
+  A wrong clock has its own message.
+- On Android 12 to 14 the PIN keeps working after the phone's screen lock is removed. An existing PIN is updated the next time you
+  unlock with it. If you use your fingerprint, the app asks you to set the PIN again.
+- The PIN also opens the app on a phone without a screen lock, and the app says that a screen lock should be set.
+  It can be switched off only while your fingerprint or screen lock can open the codes too.
+- Android's confirmation names the action, the account and the server, also when a suite app signs in.
+- Other apps' floating windows are hidden while the app is open, and no app data moves to a new phone during setup.
 
 ## 0.6.2 — 2026-12-14
 

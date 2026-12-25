@@ -1,19 +1,17 @@
 package org.kysecurity.authenticator
 
-import android.Manifest
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -23,7 +21,6 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -43,7 +40,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -53,6 +49,7 @@ import org.kysecurity.authenticator.mfa.MfaMessage
 import org.kysecurity.authenticator.mfa.MfaPushChallengeStore
 import org.kysecurity.authenticator.mfa.MfaResponseClient
 import org.kysecurity.authenticator.mfa.MfaResponseResult
+import org.kysecurity.authenticator.mfa.NotificationAccess
 import org.kysecurity.authenticator.mfa.RequestCardText
 import org.kysecurity.authenticator.pairing.AttestationChallenge
 import org.kysecurity.authenticator.pairing.NEEDS_USER_ID
@@ -93,6 +90,7 @@ import org.kysecurity.authenticator.security.secureWindow
 import org.kysecurity.authenticator.security.IdleLock
 import org.kysecurity.authenticator.security.AppLockManager
 import org.kysecurity.authenticator.security.VaultUnlockPrompt
+import org.kysecurity.authenticator.security.PepperGone
 import org.kysecurity.authenticator.security.PinFailurePolicy
 import org.kysecurity.authenticator.security.PinPolicy
 import org.kysecurity.authenticator.totp.TotpVault
@@ -115,6 +113,7 @@ private const val STATE_PAIRING_REQUESTED = "pairing_requested"
 /** In `app_lock` prefs: the user chose "Use KyAuth without KyIdentity". A wipe clears it with the rest. */
 private const val PREF_LOCAL_USE = "local_use"
 private const val ACCOUNT_BUSY = "Pairing or unpairing is already in progress."
+private const val STILL_PAIRED = "This phone is still paired. Unlock ${BuildConfig.BRAND_NAME} and unpair it again."
 private const val PAIRINGS_CHANGED = "This phone's pairings changed. Try again."
 private const val VAULT_UNREADABLE = "The TOTP vault could not be read. ${BuildConfig.BRAND_NAME} stays locked and has not changed it."
 
@@ -146,6 +145,8 @@ class MainActivity : AppCompatActivity() {
     /** A pairing scan result for the enrollment screen to act on: text, or failure. */
     private var scannedPairing: Result<String>? = null
     private var askedForDistributor = false
+    /** This window has shown Android's notification question. Once is enough: a repeated question would come back after every "no". */
+    private var askedForNotifications = false
     private var totpEntries = mutableListOf<TotpEntry>()
     private var isVaultLoading = false
     private var vaultLoadGeneration: Long? = null
@@ -202,6 +203,9 @@ class MainActivity : AppCompatActivity() {
 
         /** A completed review-code exchange awaiting confirmation if the starting window was recreated meanwhile. */
         private var pendingReviewPairing: QrPairing? = null
+
+        /** Asks Firebase for this app's address as it is now; a device test replaces it. */
+        @Volatile internal var liveFcmCredential: () -> Result<PushCredential> = ChannelPush::fcmCredential
 
         /** Every created window, UI thread only. A lock anywhere clears what each one shows. */
         private val windows = mutableSetOf<MainActivity>()
@@ -262,12 +266,10 @@ class MainActivity : AppCompatActivity() {
         pairingRequested = savedInstanceState?.getBoolean(STATE_PAIRING_REQUESTED) ?: false
         // Transparent bars over the root's background; setRootContentView picks icon contrast.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
-        if (!BuildConfig.ALLOW_SCREENSHOTS) {
-            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        }
+        secureWindow(window)
         RemovedPasskey.delete(this)
         // Leftovers of a pairing the process died in. A window opened during a pairing must leave its key alone.
-        if (!pairingInProgress.get()) runCatching { PairingAttempt(store, PushStore(this)).cleanUp() }
+        if (!pairingInProgress.get()) finishRemovals()
         if (PushStore(this).let { (store.accounts().isNotEmpty() && it.transport == PushCredential.FCM) || it.fcmOffered() }) ChannelPush.resume()
         qrScanner = ChannelQrScanner.create(this, ::onQrScanned)
         addAccountHolder = androidx.lifecycle.ViewModelProvider(this)[AddAccountHolder::class.java]
@@ -294,10 +296,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         loadPendingPushChallenge()
+        val asking = askForNotifications()
         if (!AppLockManager.isUnlocked()) {
-            // A push request is answered from the lock screen with one signing prompt; a vault
-            // unlock prompt first would only add a second one.
-            if (pendingChallenge == null && showsVault()) unlockWithPrompt(silent = true)
+            // Android's question would close the prompt; the resume after its answer shows it.
+            if (!asking) unlockForVault()
         } else {
             runCatching { loadTotpEntries() }.onFailure {
                 lockSensitiveState()
@@ -305,8 +307,40 @@ class MainActivity : AppCompatActivity() {
             }
         }
         renderContent()
-        requestNotificationPermissionIfNeeded()
+        checkPushToken()
         prepareUnifiedPushForPairing()
+    }
+
+    /** A push request is answered from the lock screen with one signing prompt; a vault unlock prompt first would only add a second one. */
+    private fun unlockForVault() {
+        if (pendingChallenge == null && showsVault()) unlockWithPrompt(silent = true)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // Usually onResume follows and goes on. After two refusals Android can answer without having shown anything.
+        if (requestCode != NotificationAccess.REQUEST || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        if (answerAddAccountIfPossible()) return
+        if (!demo && !AppLockManager.isUnlocked()) unlockForVault()
+    }
+
+    /**
+     * Compares the address Firebase has for this app with the ones the servers hold. If the message that
+     * it changed never arrived, requests would go nowhere and nothing would say so.
+     */
+    private fun checkPushToken() {
+        if (pairingIds().isEmpty() || PushStore(this).transport != PushCredential.FCM) return
+        Thread {
+            val live = liveFcmCredential().getOrNull() ?: return@Thread
+            runOnUiThread {
+                val push = PushStore(this)
+                val ids = pairingIds()
+                if (isFinishing || isDestroyed || push.transport != PushCredential.FCM) return@runOnUiThread
+                val known = ids.filter(push::refreshPending)
+                push.fcmTokenChanged(live, ids)
+                if (ids.filter(push::refreshPending) != known && AppLockManager.isUnlocked()) renderContent()
+            }
+        }.start()
     }
 
     /**
@@ -560,23 +594,10 @@ class MainActivity : AppCompatActivity() {
                             runOnUiThread { with(presentWindow()) {
                                 registering = false
                                 pairingInProgress.set(false)
-                                val shown = !isFinishing && !isDestroyed // false only when every window has gone
-                                result.onSuccess { account ->
-                                    // The new device and key cannot answer a request made to this server's old pairing.
-                                    MfaPushChallengeStore(this).clear(account.id)
-                                    if (pendingChallenge?.pairingId == account.id) pendingChallenge = null
-                                    runCatching { KyIdentityAccount.sync(this, store.accounts()) }
-                                    pairingRequested = false
-                                    if (answerAddAccountIfPossible(account) || !shown) return@onSuccess
-                                    renderContent()
-                                    if (!AppLockManager.isUnlocked()) unlockWithPrompt()
-                                }.onFailure {
+                                result.onSuccess(::onPaired).onFailure {
                                     val reason = it.message ?: "Pairing failed"
                                     when {
-                                        it is PairingUnclear -> {
-                                            pairingRequested = false // what is pending shows in the vault
-                                            showPairingEnd(branded(R.string.pairing_unclear, reason.trimEnd('.')))
-                                        }
+                                        it is PairingUnclear -> onPairingUnclear(reason)
                                         rePair -> showPairingEnd(branded(R.string.pairing_failed_old_kept, reason.trimEnd('.')))
                                         else -> showPairingError(reason)
                                     }
@@ -591,11 +612,32 @@ class MainActivity : AppCompatActivity() {
         if (others.isNotEmpty()) dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.requestFocus()
     }
 
-    /** Says how a pairing that kept something ended. A pending one also stays on screen as [pendingCard]. */
-    private fun showPairingEnd(message: String) {
+    private fun onPaired(account: PairedAccount) {
+        val shown = !isFinishing && !isDestroyed // false only when every window has gone
+        // The new device and key cannot answer a request made to this server's old pairing.
+        MfaPushChallengeStore(this).clear(account.id)
+        if (pendingChallenge?.pairingId == account.id) pendingChallenge = null
+        runCatching { KyIdentityAccount.sync(this, store.accounts()) }
+        pairingRequested = false
+        // Now, not at the next start: the first request can come any moment. The rest follows the answer, in onResume.
+        if (shown && askForNotifications()) return renderContent()
+        if (answerAddAccountIfPossible(account) || !shown) return
+        renderContent()
+        if (!AppLockManager.isUnlocked()) unlockWithPrompt()
+    }
+
+    /** The server may have paired this phone, so its request can come any moment too. */
+    private fun onPairingUnclear(reason: String) {
+        pairingRequested = false // what is pending shows in the vault
+        showPairingEnd(branded(R.string.pairing_unclear, reason.trimEnd('.'))) { askForNotifications() }
+    }
+
+    /** Says how a pairing that kept something ended; [then] once that is read. A pending one also stays on screen as [pendingCard]. */
+    private fun showPairingEnd(message: String, then: () -> Unit = {}) {
         showPairingError(message)
         if (isFinishing || isDestroyed) return
-        AlertDialog.Builder(this).setTitle(branded(R.string.pairing_title)).setMessage(message).setPositiveButton("OK", null).showKyDialog()
+        AlertDialog.Builder(this).setTitle(branded(R.string.pairing_title)).setMessage(message)
+            .setPositiveButton("OK") { _, _ -> then() }.setOnCancelListener { then() }.showKyDialog()
     }
 
     private fun showManualPairingDialog() {
@@ -666,24 +708,41 @@ class MainActivity : AppCompatActivity() {
     // 2. Lock Screen / Authentication Gate
     // ==========================================
 
-    private fun renderLockScreen(root: LinearLayout, account: PairedAccount?) {
-        root.gravity = Gravity.CENTER
+    private fun renderLockScreen(screen: LinearLayout, account: PairedAccount?) {
+        applyRootPadding(screen, aboveKeyboard = true)
+        val root = dashboardContainer().apply { gravity = Gravity.CENTER }
+        screen.addView(dashboardScroll().apply { addView(root) })
 
         root.addView(kyAuthWordmark(textSize = 34f, iconSizeDp = 64, centered = true))
         // The request is signed by the device key, never the vault key, so it needs no unlock.
-        if (renderPendingChallenge(root, account)) {
-            root.addView(secondaryButton(getString(R.string.unlock_biometrics)).apply {
-                setOnClickListener {
-                    if (demo) {
-                        demoLocked = false
-                        renderContent()
-                    } else {
-                        unlockWithPrompt()
-                    }
-                }
-            }, centeredWidthParams(top = 8, maxWidthDp = 480))
-            return
+        // The ways to unlock stay below it: this phone doesn't hear when a request has ended elsewhere.
+        val requested = renderPendingChallenge(root, account)
+        if (!requested) renderLockTitle(root, account)
+        renderUnlockControls(root, requested)
+        if (requested) return
+        root.addView(secondaryButton("About ${BuildConfig.BRAND_NAME}").apply {
+            setOnClickListener { showAboutDialog(this@MainActivity) }
+        }, lockActionParams(top = 8))
+        if (demo) {
+            root.addView(ghostButton(getString(R.string.demo_exit)).apply {
+                setOnClickListener { exitDemo() }
+            }, lockActionParams(top = 8))
+        } else {
+            root.addView(ghostButton(branded(R.string.reset_kyauth)).apply {
+                setTextColor(ThemeManager.color(context, R.color.ky_danger))
+                setOnClickListener { confirmReset() }
+            }, lockActionParams(top = 8))
         }
+    }
+
+    private fun lockActionParams(top: Int = 0) = centeredWidthParams(top = top, maxWidthDp = 480).apply {
+        if (isCompactWidth()) {
+            marginStart = dp(12)
+            marginEnd = dp(12)
+        }
+    }
+
+    private fun renderLockTitle(root: LinearLayout, account: PairedAccount?) {
         root.addView(TextView(this).apply {
             text = getString(R.string.vault_locked)
             textSize = 12f
@@ -707,14 +766,10 @@ class MainActivity : AppCompatActivity() {
             setTextColor(ThemeManager.color(context, R.color.ky_muted))
             setPadding(dp(16), dp(10), dp(16), dp(24))
         })
+    }
 
-        fun lockActionParams(top: Int = 0) = centeredWidthParams(top = top, maxWidthDp = 480).apply {
-            if (isCompactWidth()) {
-                marginStart = dp(12)
-                marginEnd = dp(12)
-            }
-        }
-
+    /** Fingerprint or screen lock, the PIN if there is one, and what went wrong with them. [requested]: a sign-in request stands above and comes first. */
+    private fun renderUnlockControls(root: LinearLayout, requested: Boolean) {
         val error = statusMessage(Status.DANGER)
         if (!demo) {
             val failureState = AppLockManager.getFailureState(this)
@@ -729,7 +784,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val btnBiometric = primaryButton(getString(R.string.unlock_biometrics)).apply {
+        val label = getString(R.string.unlock_biometrics)
+        val btnBiometric = (if (requested) secondaryButton(label) else primaryButton(label)).apply {
             minHeight = dp(56)
             setOnClickListener {
                 if (demo) {
@@ -756,7 +812,7 @@ class MainActivity : AppCompatActivity() {
                         unlock = { AppLockManager.unlockWithPin(this@MainActivity, pin) },
                         onError = {
                             renderContent()
-                            Toast.makeText(this@MainActivity, "Unable to unlock vault.", Toast.LENGTH_LONG).show()
+                            toast(if (it is PepperGone) branded(R.string.pin_key_gone) else "Unable to unlock vault.")
                         },
                     )
                 }
@@ -766,19 +822,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(error.apply { gravity = Gravity.CENTER }, centeredWidthParams(top = 8, maxWidthDp = 480))
-        root.addView(secondaryButton("About ${BuildConfig.BRAND_NAME}").apply {
-            setOnClickListener { showAboutDialog(this@MainActivity) }
-        }, lockActionParams(top = 8))
-        if (demo) {
-            root.addView(ghostButton(getString(R.string.demo_exit)).apply {
-                setOnClickListener { exitDemo() }
-            }, lockActionParams(top = 8))
-        } else {
-            root.addView(ghostButton(branded(R.string.reset_kyauth)).apply {
-                setTextColor(ThemeManager.color(context, R.color.ky_danger))
-                setOnClickListener { confirmReset() }
-            }, lockActionParams(top = 8))
-        }
     }
 
     /** The way out of a vault that can no longer open. Five wrong PINs already allow the same wipe. */
@@ -789,7 +832,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null)
             .setPositiveButton(getString(R.string.reset_kyauth_confirm)) { _, _ ->
                 SecurityWipe.wipe(this)
-                clearPendingChallenge()
+                pendingChallenge = null
                 lockSensitiveState()
                 renderContent()
             }
@@ -873,6 +916,7 @@ class MainActivity : AppCompatActivity() {
         if (!demo) {
             pendingPairings().forEach { container.addView(pendingCard(it), fullWidthParams(bottom = 16)) }
             store.accounts().let { all -> all.forEach { renderPushBanner(container, it, named = all.size > 1) } }
+            renderPinRenewal(container)
         }
         container.addView(headerRow)
         renderPendingChallenge(container, account)
@@ -1404,7 +1448,7 @@ class MainActivity : AppCompatActivity() {
         val challengeStore = MfaPushChallengeStore(this)
         if (challengeStore.isExpired(challenge)) {
             pendingChallenge = null
-            if (demo) nextDemoPushAt = android.os.SystemClock.elapsedRealtime() + DemoMode.PUSH_INTERVAL_MS else challengeStore.clear(challenge.pairingId)
+            if (demo) nextDemoPushAt = android.os.SystemClock.elapsedRealtime() + DemoMode.PUSH_INTERVAL_MS else challengeStore.clear(challenge.pairingId, challenge.challengeId)
             return false
         }
 
@@ -1470,7 +1514,7 @@ class MainActivity : AppCompatActivity() {
         val countdown = requestCountdown ?: return
         val seconds = MfaPushChallengeStore(this).secondsRemaining(countdown.challenge)
         countdown.expiry.text = RequestCardText.expiry(seconds)
-        // On the lock screen the card replaces the unlock controls, PIN included: drop it once expired.
+        // On the lock screen nothing else would drop the card, and it stands above the unlock controls.
         if (seconds <= 0 && !demo && !AppLockManager.isUnlocked()) return renderContent()
         if (seconds <= 0 && countdown.approve.isEnabled) {
             countdown.approve.isEnabled = false
@@ -1554,20 +1598,19 @@ class MainActivity : AppCompatActivity() {
                     .setTitle("Remove unconfirmed pairing")
                     .setMessage(branded(if (stored) R.string.remove_pending_kept else R.string.remove_pending))
                     .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Remove") { _, _ -> removePending(pending.id, attempts.map { it.keyId }) }
+                    .setPositiveButton("Remove") { _, _ -> removePending(attempts.map { it.keyId }) }
                     .showKyDialog()
             }
         }, fullWidthParams())
         return card
     }
 
-    /** The person gives up pairing [id]'s pending attempts with [keyIds]: those keys go, and a stored pairing there stays as it is. */
-    private fun removePending(id: String, keyIds: List<String>) {
+    /** The person gives up the pending attempts with [keyIds]: those keys go, and a stored pairing there stays as it is. */
+    private fun removePending(keyIds: List<String>) {
         if (!pairingInProgress.compareAndSet(false, true)) return toast(ACCOUNT_BUSY)
         runCatching {
             store.dropPending(keyIds)
-            forgetUnused(id)
-            PairingAttempt(store, PushStore(this)).cleanUp()
+            finishRemovals()
         }.onFailure { toast(it.message ?: "The pairing could not be removed.") }
         pairingInProgress.set(false)
         pairingError = null
@@ -1575,13 +1618,10 @@ class MainActivity : AppCompatActivity() {
         renderContent()
     }
 
-    /** Ends what pairing [id] leaves behind once nothing, stored or pending, uses it: its request, UnifiedPush instance and push state. */
-    private fun forgetUnused(id: String) {
-        if (store.accounts().isEmpty() && store.pending().isEmpty()) return SecurityWipe.clearPush(this)
-        if (store.accounts().any { it.id == id } || store.pending(id).isNotEmpty()) return
-        MfaPushChallengeStore(this).clear(id)
-        runCatching { UnifiedPushRegistrar.unregister(this, id) }
-        PushStore(this).forget(id)
+    /** What removed and unfinished pairings left behind. Not during a pairing. */
+    private fun finishRemovals() {
+        runCatching { SecurityWipe.finishRemovals(this) }
+        runCatching { PairingAttempt(store, PushStore(this)).cleanUp() }
     }
 
     private fun pairingCheck() = PairingCheck(store, PushStore(this))
@@ -1690,6 +1730,18 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { reconnectPush(account) }
         }, fullWidthParams())
         container.addView(banner, fullWidthParams(bottom = 16))
+    }
+
+    /** Someone who unlocks with a fingerprint would otherwise never move the PIN's keys (see [AppLockManager.pinNeedsRenewal]). */
+    private fun renderPinRenewal(container: LinearLayout) {
+        if (!AppLockManager.isPinEnabled(this) || !AppLockManager.pinNeedsRenewal(this)) return
+        container.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBackground()
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            addView(statusMessage(Status.WARNING, branded(R.string.pin_renewal)))
+            addView(primaryButton(getString(R.string.pin_renewal_action)).apply { setOnClickListener { showSetPinDialog() } }, fullWidthParams())
+        }, fullWidthParams(bottom = 16))
     }
 
     private fun reconnectPush(account: PairedAccount) {
@@ -1804,8 +1856,9 @@ class MainActivity : AppCompatActivity() {
         }
         VaultUnlockPrompt.showForSignature(
             this,
-            if (approve) "Approve sign-in match $digits" else "Deny sign-in request",
+            RequestCardText.prompt(challenge, approve, digits),
             sig,
+            description = RequestCardText.details(challenge, account.username),
             onAuthenticated = { authedSig ->
                 // Answered, removed or paired again while the prompt showed.
                 if (!mayAnswer(challenge, account) || pairingCheck().questions(account.id, account.deviceId).isNotEmpty()) {
@@ -1827,22 +1880,32 @@ class MainActivity : AppCompatActivity() {
                         approve = approve,
                         signature = signature,
                     )
-                    // Before the UI hop: an activity recreated mid-request must not see the request as open.
-                    if (result is MfaResponseResult.Success) MfaPushChallengeStore(applicationContext).clear(challenge.pairingId, challenge.challengeId)
-                    runOnUiThread {
-                        if (isDestroyed) return@runOnUiThread
-                        when (result) {
-                            is MfaResponseResult.Success -> onAnswerAccepted(result.approved)
-                            is MfaResponseResult.Error -> {
-                                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
-                                renderContent()
-                            }
-                        }
-                    }
+                    onAnswerResult(result, challenge)
                 }.start()
             },
             onFailed = { Toast.makeText(this, "Unlock required: $it", Toast.LENGTH_SHORT).show() },
         )
+    }
+
+    /** On the thread that asked the server. */
+    private fun onAnswerResult(result: MfaResponseResult, challenge: MfaChallenge) {
+        // Before the UI hop: an activity recreated mid-request must not see the request as open.
+        if (result !is MfaResponseResult.Error) MfaPushChallengeStore(applicationContext).clear(challenge.pairingId, challenge.challengeId)
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            when (result) {
+                is MfaResponseResult.Success -> onAnswerAccepted(result.approved)
+                MfaResponseResult.Ended -> {
+                    pendingChallenge = storedChallenge()
+                    toast(getString(R.string.request_ended))
+                    renderContent()
+                }
+                is MfaResponseResult.Error -> {
+                    toast(result.message)
+                    renderContent()
+                }
+            }
+        }
     }
 
     // ==========================================
@@ -1871,7 +1934,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        sections.addAll(pendingPairings().map(::pendingCard))
+        val pending = pendingPairings()
+        sections.addAll(pending.map(::pendingCard))
+        if ((account != null || pending.isNotEmpty()) && !NotificationAccess.shown(this)) sections.add(notificationsOffSection())
         if (account == null) {
             sections.add(settingsCard().apply {
                 addView(title(BuildConfig.IDENTITY_NAME))
@@ -1901,10 +1966,10 @@ class MainActivity : AppCompatActivity() {
             isChecked = AppLockManager.isPinEnabled(this@MainActivity)
             setTextColor(ThemeManager.color(context, R.color.ky_text))
             setOnCheckedChangeListener { _, isChecked ->
-                if (isChecked && !AppLockManager.hasPinSet(this@MainActivity)) {
+                if (isChecked && (!AppLockManager.hasPinSet(this@MainActivity) || AppLockManager.pinNeedsRenewal(this@MainActivity))) {
                     showSetPinDialog()
                 } else {
-                    AppLockManager.setPinEnabled(this@MainActivity, isChecked)
+                    switchPin(isChecked)
                 }
             }
         }
@@ -1952,6 +2017,10 @@ class MainActivity : AppCompatActivity() {
         })
         accountSection.addView(message(attestationSummary(account.attestedLevel, account.bootState, account.attestationReason) { branded(it) }))
         accountSection.addView(pushStatus(account))
+        // Always there: only the server knows whether its requests still find this phone.
+        accountSection.addView(secondaryButton(getString(R.string.push_reconnect)).apply {
+            setOnClickListener { reconnectPush(account) }
+        }, fullWidthParams(bottom = 8))
         if (account.canSignOn && systemAccount == null) {
             accountSection.addView(secondaryButton("Restore system account").apply {
                 setOnClickListener {
@@ -1978,6 +2047,14 @@ class MainActivity : AppCompatActivity() {
         return accountSection
     }
 
+    private fun notificationsOffSection() = settingsCard().apply {
+        addView(title(getString(R.string.notifications_off_title)))
+        addView(statusMessage(Status.WARNING, branded(R.string.notifications_off)))
+        addView(primaryButton(getString(R.string.notifications_allow)).apply {
+            setOnClickListener { NotificationAccess.openSettings(this@MainActivity) }
+        }, fullWidthParams())
+    }
+
     private fun aboutSection() = settingsCard().apply {
         addView(title("About"))
         addView(message("${BuildConfig.BRAND_NAME} v${BuildConfig.VERSION_NAME}"))
@@ -1997,7 +2074,7 @@ class MainActivity : AppCompatActivity() {
             push.unifiedPushCredential(id) == null -> "UnifiedPush: waiting for a distributor"
             else -> "UnifiedPush via ${UnifiedPushRegistrar.distributor(this) ?: "unknown distributor"}"
         }
-        val statusText = if (push.refreshPending(id)) "$status\nPaused until you reconnect on the Vault tab." else status
+        val statusText = if (push.refreshPending(id)) "$status\nPaused until you reconnect." else status
         val statusKind = when {
             unifiedPush && push.broken(id) != null -> Status.DANGER
             push.refreshPending(id) || (unifiedPush && push.unifiedPushCredential(id) == null) -> Status.WARNING
@@ -2049,6 +2126,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pairingIds() = store.accounts().map { it.id }
+
+    /** The switch goes back, and the person hears why, when the change was refused. */
+    private fun switchPin(on: Boolean) {
+        runCatching { if (on) AppLockManager.enablePin(this) else AppLockManager.disablePin(this) }.onFailure {
+            renderContent()
+            if (on) toast(it.message ?: "The PIN could not be switched on.")
+            else notice(getString(R.string.pin_stays_on_title), getString(R.string.pin_stays_on, it.message ?: it.javaClass.simpleName))
+        }
+    }
 
     private fun showSetPinDialog() {
         val container = LinearLayout(this).apply {
@@ -2229,7 +2315,7 @@ class MainActivity : AppCompatActivity() {
     // Biometric Authentication Helper
     // ==========================================
 
-    private fun unlockVault(unlock: () -> Boolean, onError: () -> Unit) {
+    private fun unlockVault(unlock: () -> Boolean, onError: (Throwable?) -> Unit) {
         if (isVaultLoading) return
         val generation = AppLockManager.lockGeneration
         vaultLoadGeneration = generation
@@ -2253,7 +2339,7 @@ class MainActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
                 if (!AppLockManager.isUnlocked()) {
-                    onError()
+                    onError(result.exceptionOrNull())
                     return@runOnUiThread
                 }
                 result.onSuccess { totp ->
@@ -2264,13 +2350,15 @@ class MainActivity : AppCompatActivity() {
                         if (!addTotpEntry(entry)) toast("Could not save the scanned account. Scan it again.")
                     }
                     renderContent()
+                    // Only the PIN gets here then.
+                    if (!getSystemService(KeyguardManager::class.java).isDeviceSecure) toast(branded(R.string.no_screen_lock))
                 }.onFailure {
                     lockSensitiveState()
                     if (it is TotpVaultException) {
                         renderContent()
                         toast(VAULT_UNREADABLE)
                     } else {
-                        onError()
+                        onError(it)
                     }
                 }
             }
@@ -2361,13 +2449,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || (store.account() == null && pendingPairings().isEmpty())) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
-        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+    /** Shows Android's notification question if a server may send this phone requests and it wasn't asked here yet. True: this window resumes again after the answer. */
+    private fun askForNotifications(): Boolean {
+        if (askedForNotifications || (store.account() == null && pendingPairings().isEmpty()) || !NotificationAccess.mayAsk(this)) return false
+        // A window nobody sees asks when it comes back.
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return false
+        askedForNotifications = true
+        NotificationAccess.ask(this)
+        return true
     }
 
-    private fun applyRootPadding(root: View) {
+    private fun applyRootPadding(root: View, aboveKeyboard: Boolean = false) {
         val horizontal = dp(screenEdgePaddingDp())
         root.setPadding(
             horizontal,
@@ -2376,7 +2468,8 @@ class MainActivity : AppCompatActivity() {
             dp(16) + systemBarFallbackHeight("navigation_bar_height"),
         )
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val keyboard = if (aboveKeyboard) WindowInsetsCompat.Type.ime() else 0
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or keyboard)
             view.setPadding(horizontal + bars.left, dp(12) + bars.top, horizontal + bars.right, dp(16) + bars.bottom)
             insets
         }
@@ -2668,7 +2761,7 @@ class MainActivity : AppCompatActivity() {
                 val outcome = DeviceRevokeClient.revoke(account.serverUrl, account.deviceId, issuedAt, signed)
                 runOnUiThread {
                     pairingInProgress.set(false)
-                    finishUnpair(outcome, account, key.getOrNull())
+                    presentWindow().onRevokeAnswer(outcome, account, key.getOrNull())
                 }
             }.start()
         }, onFailed = { toast("Unlock required: $it") })
@@ -2677,6 +2770,7 @@ class MainActivity : AppCompatActivity() {
     /** The check ended with [outcome], not with the key the server holds, so it can't be asked to remove this phone. [attempts] were pending before it. */
     private fun confirmUnpairUnchecked(account: PairedAccount, attempts: List<PendingPairing>, outcome: PairingCheck.Outcome) {
         if (account !in store.accounts() || store.pending(account.id) != attempts) return toast(PAIRINGS_CHANGED)
+        if (!mayAskToUnpair()) return toast(STILL_PAIRED)
         val key = runCatching { DeviceSigningKey.existingPublicKeyBase64(account.keyId) }.getOrElse { return toast(keyProblem(it)) }
         AlertDialog.Builder(this)
             .setTitle("Unpair Device")
@@ -2684,6 +2778,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Unpair") { _, _ ->
                 when {
+                    !mayAskToUnpair() -> toast(STILL_PAIRED)
                     pairingInProgress.get() -> toast(ACCOUNT_BUSY)
                     store.pending(account.id) != attempts -> toast(PAIRINGS_CHANGED)
                     else -> finishUnpair(DeviceRevokeClient.Outcome.FAILED, account, key)
@@ -2692,6 +2787,42 @@ class MainActivity : AppCompatActivity() {
             .showKyDialog()
     }
 
+    private fun onRevokeAnswer(outcome: DeviceRevokeClient.Outcome, account: PairedAccount, key: String?) = when (outcome) {
+        DeviceRevokeClient.Outcome.REVOKED, DeviceRevokeClient.Outcome.REQUIRED_FACTOR -> finishUnpair(outcome, account, key)
+        DeviceRevokeClient.Outcome.CLOCK_WRONG, DeviceRevokeClient.Outcome.FAILED -> confirmUnpairHereOnly(outcome, account, key)
+    }
+
+    /**
+     * Whether the person may be asked to remove a pairing the server still knows. An answer can come after the
+     * app was locked or left, and whoever holds the phone then has not shown who they are.
+     */
+    private fun mayAskToUnpair() = AppLockManager.isUnlocked() && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+
+    /**
+     * The server didn't confirm that it removed this phone, so it may still ask for it: the pairing and its
+     * [key] stay unless the person says otherwise, knowing what that can cost.
+     */
+    private fun confirmUnpairHereOnly(outcome: DeviceRevokeClient.Outcome, account: PairedAccount, key: String?) {
+        if (isFinishing || isDestroyed || account !in store.accounts()) return
+        if (!mayAskToUnpair()) return toast(STILL_PAIRED)
+        val question = if (outcome == DeviceRevokeClient.Outcome.CLOCK_WRONG) R.string.unpair_clock_wrong else R.string.unpair_unanswered
+        AlertDialog.Builder(this)
+            .setTitle("Still paired")
+            .setMessage(branded(question) + "\n\n" + branded(R.string.unpair_here_only))
+            .setNegativeButton("Keep", null)
+            .setPositiveButton("Remove from this phone only") { _, _ ->
+                when {
+                    !mayAskToUnpair() -> toast(STILL_PAIRED)
+                    pairingInProgress.get() -> toast(ACCOUNT_BUSY)
+                    pairingCheck().questions(account.id, account.deviceId).isNotEmpty() -> toast(PAIRINGS_CHANGED)
+                    else -> finishUnpair(DeviceRevokeClient.Outcome.FAILED, account, key)
+                }
+            }
+            .showKyDialog()
+            .getButton(DialogInterface.BUTTON_NEGATIVE)?.requestFocus()
+    }
+
+    /** The end of an unpair. Any [outcome] but a required factor removes the pairing here, so with an unconfirmed one ask the person first. */
     private fun finishUnpair(outcome: DeviceRevokeClient.Outcome, account: PairedAccount, key: String?) {
         // An answer that arrives after this pairing was already removed or replaced must not delete the current key.
         if (runCatching { store.accounts().none { it.id == account.id && it.deviceId == account.deviceId && it.keyId == account.keyId } }.getOrDefault(true)) return
@@ -2699,37 +2830,31 @@ class MainActivity : AppCompatActivity() {
         val stored = runCatching { DeviceSigningKey.existingPublicKeyBase64(account.keyId) }.getOrElse { return toast(keyProblem(it)) }
         if (key != stored) return
         if (outcome != DeviceRevokeClient.Outcome.REQUIRED_FACTOR) {
-            if (store.accounts().size > 1 || store.pending().any { it.id != account.id || it.deviceId != account.deviceId }) {
-                // Other servers stay paired, or may be: only this one's instance, push state, request, key and account go.
-                dropPairing(account.id)
-                runCatching { KyIdentityAccount.sync(this, store.accounts()) }
-                renderContent()
-            } else {
-                SecurityWipe.clearPush(this)
-                clearPairing()
+            // Saved first. A stop after it leaves things to delete, and no pairing without its key.
+            runCatching { store.remove(account.id) }.onFailure { return toast(it.message ?: "The pairing could not be removed.") }
+            DeviceSigningKey.deleteKey(account.keyId)
+            // No attempt can start before this ends: pairings are claimed on this thread.
+            if (!pairingInProgress.get()) finishRemovals()
+            pendingChallenge = storedChallenge()
+            // Other servers stay paired, or may be: only this one's instance, push state, request, key and account went.
+            if (store.accounts().isEmpty() && store.pending().isEmpty()) {
+                pendingReviewPairing = null
+                lockSensitiveState()
             }
-            // Keys an earlier deletion missed. No attempt can start before this ends: pairings are claimed on this thread.
-            if (!pairingInProgress.get()) runCatching { PairingAttempt(store, PushStore(this)).cleanUp() }
+            renderContent()
         }
         when (outcome) {
             DeviceRevokeClient.Outcome.REVOKED -> toast("Removed from ${BuildConfig.IDENTITY_NAME}")
             DeviceRevokeClient.Outcome.REQUIRED_FACTOR -> notice("Still paired", R.string.unpair_required_factor)
-            DeviceRevokeClient.Outcome.FAILED -> notice("Unpaired on this phone", R.string.unpair_not_revoked)
+            DeviceRevokeClient.Outcome.CLOCK_WRONG, DeviceRevokeClient.Outcome.FAILED -> notice("Unpaired on this phone", R.string.unpair_not_revoked)
         }
     }
 
-    private fun notice(title: String, message: Int) {
-        if (isFinishing || isDestroyed) return
-        AlertDialog.Builder(this).setTitle(title).setMessage(branded(message)).setPositiveButton("OK", null).showKyDialog()
-    }
+    private fun notice(title: String, message: Int) = notice(title, branded(message))
 
-    private fun clearPairing() {
-        store.accounts().forEach { forgetPairing(it.id) }
-        clearPendingChallenge()
-        pendingReviewPairing = null
-        runCatching { KyIdentityAccount.remove(this) }
-        lockSensitiveState()
-        renderContent()
+    private fun notice(title: String, message: String) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK", null).showKyDialog()
     }
 
     /** The server took an answer, already cleared from storage. Reload rather than null: a newer request may have arrived meanwhile. */
@@ -2737,12 +2862,6 @@ class MainActivity : AppCompatActivity() {
         pendingChallenge = storedChallenge()
         Toast.makeText(this, if (approved) "Sign-in Approved" else "Sign-in Denied", Toast.LENGTH_SHORT).show()
         renderContent()
-    }
-
-    /** A pairing change invalidates any stored request: it named the old device and account. */
-    private fun clearPendingChallenge() {
-        pendingChallenge = null
-        MfaPushChallengeStore(this).clearAll()
     }
 
     /** The stored request that expires first, of any pairing. One whose pairing is gone is deleted: nothing else may answer it. */
@@ -2762,21 +2881,6 @@ class MainActivity : AppCompatActivity() {
 
     /** `host[:port]` of [account]'s server, as the request card shows it. */
     private fun serverName(account: PairedAccount) = serverName(account.serverUrl)
-
-    /** Removes one pairing locally: its key, push registration, request and entry. Its UnifiedPush instance stays, for a re-pair. */
-    private fun forgetPairing(id: String) {
-        store.accounts().filter { it.id == id }.forEach { DeviceSigningKey.deleteKey(it.keyId) }
-        PushStore(this).forgetRegistration(id)
-        MfaPushChallengeStore(this).clear(id)
-        if (pendingChallenge?.pairingId == id) pendingChallenge = null
-        store.remove(id)
-    }
-
-    /** [forgetPairing], and its server can no longer reach this phone, unless a pairing for another account there is pending: its UnifiedPush instance and push state go too. */
-    private fun dropPairing(id: String) {
-        forgetPairing(id)
-        forgetUnused(id)
-    }
 
     /** Locks KyAuth; [AppLockManager.onLock] then clears every window, this one included. */
     private fun lockSensitiveState() = AppLockManager.lock()
