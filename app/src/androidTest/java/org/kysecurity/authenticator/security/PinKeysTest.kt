@@ -131,6 +131,19 @@ class ScreenLockRemovedTest {
         assertArrayEquals(after, publicKey()) // a working key stays
     }
 
+    @Test fun aDeadKeyIsReplacedAndAnyOtherFailureKeepsIt() {
+        val before = publicKey()
+        assertThrows(java.security.ProviderException::class.java) {
+            VaultKek.wrap(key) { throw java.security.ProviderException("the Keystore is busy") }
+        }
+        assertArrayEquals(before, publicKey())
+        VaultKek.wrap(key) {
+            throw java.security.InvalidKeyException(android.security.keystore.KeyPermanentlyInvalidatedException())
+        }
+        assertFalse(before.contentEquals(publicKey()))
+        VaultKek.unwrapCipher()
+    }
+
     @Test fun theLastKeyToTheCodesCannotBeSwitchedOff() {
         screenLock.remove()
         assertTrue(opensWithPin())

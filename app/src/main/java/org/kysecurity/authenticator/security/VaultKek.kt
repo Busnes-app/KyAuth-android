@@ -36,9 +36,12 @@ object VaultKek {
      * Wraps [plaintext] (at most 190 bytes). Never prompts: this is a public-key operation. Only the
      * private half shows that the key died with the screen lock, so it is tried first and replaced if so.
      */
-    fun wrap(plaintext: ByteArray): ByteArray {
+    fun wrap(plaintext: ByteArray): ByteArray = wrap(plaintext, ::decryptCipher)
+
+    /** [tryPrivateKey] is replaced only by the test: current emulators delete such a key instead of leaving it dead. */
+    internal fun wrap(plaintext: ByteArray, tryPrivateKey: (KeyStore.PrivateKeyEntry) -> Unit): ByteArray {
         val entry = try {
-            entryOrCreate().also(::decryptCipher)
+            entryOrCreate().also(tryPrivateKey)
         } catch (e: Exception) {
             if (!isDead(e)) throw e
             delete()
