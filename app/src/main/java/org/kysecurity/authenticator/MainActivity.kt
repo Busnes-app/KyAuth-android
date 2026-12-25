@@ -1598,20 +1598,19 @@ class MainActivity : AppCompatActivity() {
                     .setTitle("Remove unconfirmed pairing")
                     .setMessage(branded(if (stored) R.string.remove_pending_kept else R.string.remove_pending))
                     .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Remove") { _, _ -> removePending(pending.id, attempts.map { it.keyId }) }
+                    .setPositiveButton("Remove") { _, _ -> removePending(attempts.map { it.keyId }) }
                     .showKyDialog()
             }
         }, fullWidthParams())
         return card
     }
 
-    /** The person gives up pairing [id]'s pending attempts with [keyIds]: those keys go, and a stored pairing there stays as it is. */
-    private fun removePending(id: String, keyIds: List<String>) {
+    /** The person gives up the pending attempts with [keyIds]: those keys go, and a stored pairing there stays as it is. */
+    private fun removePending(keyIds: List<String>) {
         if (!pairingInProgress.compareAndSet(false, true)) return toast(ACCOUNT_BUSY)
         runCatching {
             store.dropPending(keyIds)
-            SecurityWipe.forgetUnused(this, id)
-            PairingAttempt(store, PushStore(this)).cleanUp()
+            finishRemovals()
         }.onFailure { toast(it.message ?: "The pairing could not be removed.") }
         pairingInProgress.set(false)
         pairingError = null

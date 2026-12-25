@@ -153,9 +153,16 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
         store(accounts(), listOf(attempt.copy(deviceId = deviceId)) + pending, emptyList(), takenId = attempt.id)
     }
 
-    /** Ends the pending pairings with [keyIds]; [deleteUnusedKeys] deletes their keys. Throws, with nothing changed, when that could not be stored. */
-    fun dropPending(keyIds: Collection<String>): Unit = synchronized(LOCK) {
-        store(accounts(), pending().filterNot { it.keyId in keyIds }, keyIds)
+    /**
+     * Ends the pending pairings with [keyIds]; [deleteUnusedKeys] deletes their keys, and [finishRemovals] ends the
+     * rest for an id nothing uses any more, unless the person will [tryAgain] with the push address chosen for it.
+     * Throws, with nothing changed, when that could not be stored.
+     */
+    fun dropPending(keyIds: Collection<String>, tryAgain: Boolean = false): Unit = synchronized(LOCK) {
+        val paired = accounts()
+        val (dropped, kept) = pending().partition { it.keyId in keyIds }
+        val gone = if (tryAgain) emptySet() else dropped.map { it.id }.toSet() - (paired.map { it.id } + kept.map { it.id }).toSet()
+        store(paired, kept, keyIds, removed = gone)
     }
 
     /**
@@ -167,14 +174,14 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
     }
 
     /** One commit for [paired], [pending] and the keys neither uses any more, or an exception with everything as it was. */
-    private fun store(paired: List<PairedAccount>, pending: List<PendingPairing>, unused: Collection<String>, takenId: String? = null, removedId: String? = null) {
+    private fun store(paired: List<PairedAccount>, pending: List<PendingPairing>, unused: Collection<String>, takenId: String? = null, removed: Collection<String> = emptyList()) {
         val previous = listOf(PAIRINGS, PENDING, UNUSED_KEYS, NEXT_ID, REMOVED).associateWith { preferences.getString(it, null) }
         val live = paired.map { it.keyId } + pending.map { it.keyId }
         val edit = preferences.edit()
             .putString(PAIRINGS, encode(paired))
             .putString(PENDING, PendingPairing.encode(pending))
             .putString(UNUSED_KEYS, JSONArray((unusedKeys() + accounts().map { it.keyId } + unused).distinct() - live.toSet()).toString())
-        if (removedId != null) edit.putString(REMOVED, JSONArray((removals() + removedId).distinct()).toString())
+        if (removed.isNotEmpty()) edit.putString(REMOVED, JSONArray((removals() + removed).distinct()).toString())
         if (takenId != null && previous[NEXT_ID] == takenId) edit.remove(NEXT_ID)
         if (!edit.commit()) {
             // A failed commit still changed the prefs in memory; the file has the old state.
@@ -221,7 +228,7 @@ class PairingStore internal constructor(private val prefsProvider: () -> SharedP
         val (removed, kept) = accounts().partition { it.id == id }
         removed.forEach { stage(it.id, it.serverUrl) }
         val (dropped, waiting) = pending().partition { p -> p.id == id && removed.any { it.deviceId == p.deviceId } }
-        store(kept, waiting, dropped.map { it.keyId }, removedId = id.takeIf { removed.isNotEmpty() })
+        store(kept, waiting, dropped.map { it.keyId }, removed = removed.map { it.id })
     }
 
     /** Calls [finish] for each removed pairing until it once came to its end. */

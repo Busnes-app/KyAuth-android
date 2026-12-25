@@ -49,7 +49,7 @@ class PairingAttempt(
                 .also { store.save(it) }
         } catch (e: Exception) {
             // Left pending if this fails; the next check then hears that the server doesn't hold the key.
-            if (e is PairingRefused) sent?.let { runCatching { store.dropPending(listOf(it.keyId)) } }
+            if (e is PairingRefused) sent?.let { runCatching { store.dropPending(listOf(it.keyId), tryAgain = true) } }
             runCatching { cleanUp() }
             throw if (sent == null || e is PairingRefused) e else PairingUnclear(e.message ?: "Pairing failed", e)
         }

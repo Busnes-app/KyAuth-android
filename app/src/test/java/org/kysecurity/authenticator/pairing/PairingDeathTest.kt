@@ -280,4 +280,25 @@ class PairingDeathTest {
         assertEquals("u", phone.store.accounts().single().userId)
         assertFalse(phone.pushPrefs.all.keys.any { "/next/" in it })
     }
+
+    /** Stopped anywhere, the removal of a first pairing still ends its push registration. A refused one keeps it for the next try. */
+    @Test fun whileThePersonRemovesAnUnconfirmedFirstPairing() {
+        val endpoint = PushCredential(PushCredential.UNIFIED_PUSH, "https://push.example/1", "p", "a")
+        fresh {
+            phone.push().endpointChanged(ID, paired = false, endpoint = endpoint)
+            assertThrows(PairingRefused::class.java) { phone.pair(A, "dev-u") { throw PairingRefused("expired") } }
+            assertEquals(setOf(ID), phone.died().started().push().ids().toSet())
+            register(arrived = false, answered = false)
+        }
+        val deaths = mutableListOf<Phone>()
+        for (prefs in listOf(phone.pairingPrefs, phone.pushPrefs)) prefs.onCommit = { deaths += phone.died() }
+        phone.store.dropPending(phone.store.pending().map { it.keyId })
+        phone.started()
+        assertTrue(deaths.size >= 2) // so the hooks are in place
+        for ((step, dead) in (deaths + phone).withIndex()) {
+            val again = dead.started()
+            assertEquals("step $step", emptyList<PendingPairing>(), again.store.pending())
+            assertTrue("step $step: ${again.pushPrefs.all.keys}", again.push().ids().isEmpty())
+        }
+    }
 }

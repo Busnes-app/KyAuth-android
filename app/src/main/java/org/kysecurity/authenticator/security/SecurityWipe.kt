@@ -101,7 +101,7 @@ object SecurityWipe {
     }
 
     /** Ends what pairing [id] leaves behind once nothing, stored or pending, uses it: its request, UnifiedPush instance and push state. */
-    fun forgetUnused(context: Context, id: String) {
+    private fun forgetUnused(context: Context, id: String) {
         val store = PairingStore(context)
         if (store.accounts().any { it.id == id } || store.pending(id).isNotEmpty()) return
         runCatching { UnifiedPushRegistrar.unregister(context, id) }

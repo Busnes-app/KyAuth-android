@@ -19,7 +19,7 @@ internal class Phone(
     fun died() = Phone(pairingPrefs.copy(), pushPrefs.copy(), LinkedHashMap(keystore))
     /** As `MainActivity.finishRemovals` does it. */
     fun started() = apply {
-        runCatching { store.finishRemovals { id -> if (store.accounts().none { it.id == id }) push().forget(id) } }
+        runCatching { store.finishRemovals { id -> if (store.accounts().none { it.id == id } && store.pending(id).isEmpty()) push().forget(id) } }
         attempt().cleanUp()
     }
 

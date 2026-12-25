@@ -225,7 +225,7 @@ class MultiServerTest {
         requests.save(challenge(b, "cc", 60_000).copy(deviceId = "dev-c"))
         shown { activity, texts ->
             assertTrue(texts.toString(), "Approve request" in texts)
-            call(activity, "removePending", String::class.java to b.id, List::class.java to listOf(attempt.keyId))
+            call(activity, "removePending", List::class.java to listOf(attempt.keyId))
             assertFalse("Approve request" in texts(activity.window.decorView))
             assertNull(requests.load(b.id))
             // Nor can the card of an old window answer it with the other pairing.
@@ -377,7 +377,7 @@ class MultiServerTest {
         val attempt = pending(b.serverUrl, b.id, "ub")
         makeTestDeviceKey(attempt.keyId)
         shown { activity, _ ->
-            call(activity, "removePending", String::class.java to attempt.id, List::class.java to listOf(attempt.keyId))
+            call(activity, "removePending", List::class.java to listOf(attempt.keyId))
             assertFalse("Not confirmed yet" in texts(activity.window.decorView))
         }
         assertNull(DeviceSigningKey.existingPublicKeyBase64(attempt.keyId))
