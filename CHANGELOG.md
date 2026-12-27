@@ -19,6 +19,7 @@
 - Every account in Settings has "Reconnect sign-in requests". The app also notices at each start if its Firebase address changed.
 - The lock screen scrolls and stays above the keyboard. A sign-in request no longer hides the PIN, and one that was already
   answered or has expired leaves the screen when you try to answer it.
+- While you type the number of a sign-in request, the keyboard no longer covers "Approve request" and "Deny request".
 - If the server does not confirm an unpair, the phone stays paired. You can try again, or remove the pairing from this phone only.
   A wrong clock has its own message, and so does a server that still lists this phone but refuses its key.
 - On Android 12 to 14 the PIN keeps working after the phone's screen lock is removed. An existing PIN is updated the next time you
