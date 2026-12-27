@@ -9,6 +9,7 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -713,7 +714,6 @@ class MainActivity : AppCompatActivity() {
     // ==========================================
 
     private fun renderLockScreen(screen: LinearLayout, account: PairedAccount?) {
-        applyRootPadding(screen, aboveKeyboard = true)
         val root = dashboardContainer().apply { gravity = Gravity.CENTER }
         screen.addView(dashboardScroll().apply { addView(root) })
 
@@ -859,7 +859,13 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(container, scrollContentParams())
         renderActiveTab(container, account)
         root.addView(scroll)
-        root.addView(bottomNavigation(), navigationParams())
+        root.addView(bottomNavigation().also {
+            // The keyboard's space comes out of the page, so the page gets the bar's while it is open.
+            ViewCompat.setOnApplyWindowInsetsListener(it) { bar, insets ->
+                bar.visibility = if (insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0) View.GONE else View.VISIBLE
+                insets
+            }
+        }, navigationParams())
     }
 
     private fun dashboardScroll() = ScrollView(this).apply {
@@ -1524,6 +1530,12 @@ class MainActivity : AppCompatActivity() {
         }
         card.addView(btnDeny)
         container.addView(card, fullWidthParams(bottom = 16))
+        // Android scrolls only to the field itself; whoever types the number needs both answers in view too.
+        fun showAnswers() = card.post {
+            if (digits.hasFocus()) card.requestRectangleOnScreen(Rect(0, digits.top, card.width, btnDeny.bottom), true)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(card) { _, insets -> insets.also { showAnswers() } }
+        digits.setOnFocusChangeListener { _, _ -> showAnswers() }
         if (digits.requestFocus()) {
             digits.post { getSystemService(InputMethodManager::class.java).showSoftInput(digits, 0) }
         }
@@ -2504,7 +2516,8 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    private fun applyRootPadding(root: View, aboveKeyboard: Boolean = false) {
+    /** Edge to edge, the system no longer resizes the window: the space for its bars and the keyboard is left here. */
+    private fun applyRootPadding(root: View) {
         val horizontal = dp(screenEdgePaddingDp())
         root.setPadding(
             horizontal,
@@ -2513,8 +2526,7 @@ class MainActivity : AppCompatActivity() {
             dp(16) + systemBarFallbackHeight("navigation_bar_height"),
         )
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val keyboard = if (aboveKeyboard) WindowInsetsCompat.Type.ime() else 0
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or keyboard)
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             view.setPadding(horizontal + bars.left, dp(12) + bars.top, horizontal + bars.right, dp(16) + bars.bottom)
             insets
         }

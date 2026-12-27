@@ -213,11 +213,52 @@ class RequestsReachThePhoneTest {
         }
     }
 
-    @Test fun theLockScreenEndsAboveTheKeyboard() = lockedWithPinAndRequest { activity ->
-        val root = (activity.findViewById<ViewGroup>(android.R.id.content)).getChildAt(0)
-        val keyboard = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 900)).build()
-        ViewCompat.dispatchApplyWindowInsets(root, keyboard)
-        assertTrue("${root.paddingBottom}", root.paddingBottom >= 900)
+    /** Opens a keyboard over the lower half of the screen and checks that the number and both answers stay above it. */
+    private fun answersStayAboveTheKeyboard() = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        fun keyboard(activity: MainActivity, height: Int) = ViewCompat.dispatchApplyWindowInsets(
+            activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0),
+            WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height)).build(),
+        )
+        fun bar(activity: MainActivity) =
+            views(activity.window.decorView).filterIsInstance<TextView>().firstOrNull { it.text.toString() == context.getString(R.string.tab_settings) }
+        // The emulator's own keyboard stays away.
+        scenario.onActivity {
+            val noKeyboard = android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            it.window.setFlags(noKeyboard, noKeyboard)
+        }
+        // Its last insets may still arrive after these, so these are sent again until layout and scrolling have followed them.
+        val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+        var covered = listOf("not laid out yet")
+        while (covered.isNotEmpty() && android.os.SystemClock.elapsedRealtime() < deadline) {
+            scenario.onActivity { keyboard(it, it.window.decorView.height / 2) }
+            android.os.SystemClock.sleep(100)
+            scenario.onActivity { activity ->
+                val root = activity.window.decorView
+                val number = views(root).filterIsInstance<EditText>().single { it.hint?.toString() == "00" }
+                val wanted = mapOf("number" to number, "approve" to button(root, "Approve request"), "deny" to button(root, "Deny request"))
+                covered = wanted.filterValues { view ->
+                    val seen = android.graphics.Rect()
+                    !view.getGlobalVisibleRect(seen) || seen.height() < view.height || seen.bottom > root.height - root.height / 2
+                }.keys.toList() + listOfNotNull("bottom bar still shown".takeIf { bar(activity)?.isShown == true })
+            }
+        }
+        assertEquals(emptyList<String>(), covered)
+        scenario.onActivity { activity ->
+            keyboard(activity, 0)
+            assertTrue("the bottom bar did not come back", bar(activity)?.isShown != false)
+        }
+    }
+
+    @Test fun theAnswersStayAboveTheKeyboardInTheVault() {
+        MfaPushChallengeStore(context).save(challenge())
+        answersStayAboveTheKeyboard()
+    }
+
+    @Test fun theAnswersStayAboveTheKeyboardOnTheLockScreen() {
+        AppLockManager.setupPin(context, "849204")
+        AppLockManager.lock()
+        MfaPushChallengeStore(context).save(challenge())
+        answersStayAboveTheKeyboard()
     }
 
     @Test fun aRequestThatEndedElsewhereLeavesTheScreen() = lockedWithPinAndRequest { activity ->
