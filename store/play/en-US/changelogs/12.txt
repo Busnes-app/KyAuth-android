@@ -1,3 +1,8 @@
-• Place "Add server" inside the account card in Settings.
-• Open Krotri's privacy policy from the About dialog.
-• Refresh build dependencies. Your existing pairings and one-time codes stay intact when you update.
+• The keyboard no longer covers Approve and Deny.
+• Pairing again keeps the old pairing until the new one works. A failed try no longer unpairs this phone.
+• The PIN also works on phones without a screen lock.
+• The app says when notifications are off or the clock is wrong.
+• Only accessibility tools can read codes and PINs (Android 14 and later).
+• "Add server" is in the account card in Settings.
+• About opens Krotri's privacy policy.
+Your pairings and codes stay when you update.
