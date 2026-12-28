@@ -237,13 +237,16 @@ val gmsImplementation = configurations.create("gmsImplementation")
 configurations.named("playImplementation") { extendsFrom(gmsImplementation) }
 
 dependencies {
-    // AGP's lint tool resolves Guava 33.4.0 and Bouncy Castle 1.80.2, which have published
-    // advisories. Tooling only; they do not ship in the APK. Matches the buildscript constraints.
+    // AGP's lint tool resolves its own older Guava, Bouncy Castle, Commons Lang and HttpClient,
+    // which have published advisories. Tooling only; they do not ship in the APK. Matches the
+    // versions on the buildscript classpath.
     constraints {
         "androidLintTool"("com.google.guava:guava:33.8.0-jre")
         "androidLintTool"("org.bouncycastle:bcprov-jdk18on:1.87")
         "androidLintTool"("org.bouncycastle:bcpkix-jdk18on:1.87")
         "androidLintTool"("org.bouncycastle:bcutil-jdk18on:1.87")
+        "androidLintTool"("org.apache.commons:commons-lang3:3.22.0")
+        "androidLintTool"("org.apache.httpcomponents:httpclient:4.5.14")
     }
     implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.appcompat:appcompat:1.8.0")
