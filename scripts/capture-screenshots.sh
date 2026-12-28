@@ -350,7 +350,8 @@ capture_profile() {
     screencap_to "$dir" "07-about"
     LAST_XML=""
     adb_s shell input keyevent KEYCODE_BACK
-    wait_for_text "Appearance" 15
+    # Not "Appearance": reaching the About button may have scrolled that off the screen.
+    wait_for_text "About $app_brand" 15
 
     tap_text "Lock"
     wait_for_text "Unlock" 15
