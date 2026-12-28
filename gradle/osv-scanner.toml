@@ -1,0 +1,6 @@
+# OSV-Scanner (and OpenSSF Scorecard's Vulnerabilities check, which runs it) reads this file
+# next to verification-metadata.xml. Ignore only advisories verified not to apply here.
+
+[[IgnoredVulns]]
+id = "GHSA-cm6r-892j-jv2g"
+reason = "play-services-basement 17.0.0 is never used: Gradle only reads its POM while choosing a version, so only the POM has a checksum here. The Play build compiles against 18.8.0 and ships 18.10.0 (fixed in 18.0.2); the other channels ship no Google code."
