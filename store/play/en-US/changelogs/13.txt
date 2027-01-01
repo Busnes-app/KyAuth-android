@@ -1,0 +1,2 @@
+• Krotri Mail from Google Play and Krotri's F-Droid repo can now sign in through Krotri Auth.
+Your pairings and codes stay when you update.

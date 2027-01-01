@@ -9,25 +9,32 @@ import org.junit.Test
 import org.kysecurity.authenticator.BuildConfig
 
 class TrustedConsumersTest {
-    private val play = TrustedConsumers.PINS.getValue("org.kysecurity.mail").first()
+    private val release = TrustedConsumers.PINS.getValue("org.kysecurity.mail.fdroid").single()
+    private val playCerts = TrustedConsumers.PINS.getValue("org.kysecurity.mail")
 
     @Test
     fun decide_acceptsPinnedPackageWithPinnedCert() {
-        val caller = TrustedConsumers.decide(listOf("org.kysecurity.mail"), { setOf(play) }, null)
-        assertEquals("org.kysecurity.mail", caller?.packageName)
-        assertEquals(BuildConfig.MAIL_NAME, caller?.label)
+        for (cert in playCerts) {
+            val caller = TrustedConsumers.decide(listOf("org.kysecurity.mail"), { setOf(cert) }, null)
+            assertEquals("org.kysecurity.mail", caller?.packageName)
+            assertEquals(BuildConfig.MAIL_NAME, caller?.label)
+        }
     }
 
     @Test
-    fun decide_acceptsFdroidBuildSignedWithReleaseKey() {
-        val caller = TrustedConsumers.decide(listOf("org.kysecurity.mail.fdroid"), { setOf(play) }, null)
-        assertEquals("org.kysecurity.mail.fdroid", caller?.packageName)
-        assertNull(TrustedConsumers.decide(listOf("org.kysecurity.mail.fdroid"), { setOf("00".repeat(32)) }, null))
-    }
-
-    @Test
-    fun decide_refusesUnpinnedGithubBuild() {
-        assertNull(TrustedConsumers.decide(listOf("org.kysecurity.mail.github"), { setOf(play) }, null))
+    fun decide_acceptsAllNonPlayMailFlavorsSignedWithReleaseKey() {
+        val playOnly = (playCerts - release).first()
+        for (pkg in listOf(
+            "org.kysecurity.mail.fdroid",
+            "org.kysecurity.mail.krotri.fdroid",
+            "org.kysecurity.mail.github",
+            "org.kysecurity.mail.ky.github",
+        )) {
+            val caller = TrustedConsumers.decide(listOf(pkg), { setOf(release) }, null)
+            assertEquals(pkg, caller?.packageName)
+            assertNull(TrustedConsumers.decide(listOf(pkg), { setOf(playOnly) }, null))
+            assertNull(TrustedConsumers.decide(listOf(pkg), { setOf("00".repeat(32)) }, null))
+        }
     }
 
     @Test
@@ -37,12 +44,12 @@ class TrustedConsumersTest {
 
     @Test
     fun decide_refusesUnknownPackage() {
-        assertNull(TrustedConsumers.decide(listOf("com.evil.app"), { setOf(play) }, null))
+        assertNull(TrustedConsumers.decide(listOf("com.evil.app"), { setOf(release) }, null))
     }
 
     @Test
     fun decide_requiresEveryPackageOfUid() {
-        assertNull(TrustedConsumers.decide(listOf("org.kysecurity.mail", "com.evil.shared"), { setOf(play) }, null))
+        assertNull(TrustedConsumers.decide(listOf("org.kysecurity.mail", "com.evil.shared"), { setOf(release) }, null))
     }
 
     @Test
@@ -54,7 +61,7 @@ class TrustedConsumersTest {
 
     @Test
     fun decide_refusesMixedPinnedAndUnpinnedCerts() {
-        assertNull(TrustedConsumers.decide(listOf("org.kysecurity.mail"), { setOf(play, "00".repeat(32)) }, null))
+        assertNull(TrustedConsumers.decide(listOf("org.kysecurity.mail"), { setOf(release, "00".repeat(32)) }, null))
     }
 
     @Test
@@ -72,7 +79,7 @@ class TrustedConsumersTest {
 
     @Test
     fun decide_refusesEmptyCertSet() {
-        assertNull(TrustedConsumers.decide(listOf("org.kysecurity.mail"), { emptySet() }, play))
+        assertNull(TrustedConsumers.decide(listOf("org.kysecurity.mail"), { emptySet() }, release))
     }
 
     @Test

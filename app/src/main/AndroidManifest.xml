@@ -13,7 +13,9 @@
     <queries>
         <package android:name="org.kysecurity.mail" />
         <package android:name="org.kysecurity.mail.github" />
+        <package android:name="org.kysecurity.mail.ky.github" />
         <package android:name="org.kysecurity.mail.fdroid" />
+        <package android:name="org.kysecurity.mail.krotri.fdroid" />
     </queries>
     <application
         android:allowBackup="false"

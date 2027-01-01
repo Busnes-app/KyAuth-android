@@ -1,0 +1,2 @@
+• KyPost / Krotri Mail builds from Google Play, GitHub and F-Droid can now sign in through KyAuth.
+Your pairings and codes stay when you update.

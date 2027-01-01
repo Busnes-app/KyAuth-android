@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2.2 — pending
+
+- Trust Krotri Mail's Google Play App Signing certificates and Krotri F-Droid / GitHub Mail builds for
+  in-app sign-on (`org.kysecurity.mail`, `org.kysecurity.mail.krotri.fdroid`, `org.kysecurity.mail.github`,
+  and `org.kysecurity.mail.ky.github`).
+
 ## 0.6.2.1 — 2026-12-27
 
 - Place "Add server" inside the account card in Settings and open each brand's own privacy policy from About (`krotri.com/privacy.html` in Krotri Auth, `busnes.app/privacy.html` in KyAuth).
