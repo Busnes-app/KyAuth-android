@@ -299,6 +299,7 @@ class MainActivity : AppCompatActivity() {
             renderContent()
             return
         }
+        runCatching { KyIdentityAccount.refreshVisibility(this) }
         loadPendingPushChallenge()
         val asking = askForNotifications()
         if (!AppLockManager.isUnlocked()) {

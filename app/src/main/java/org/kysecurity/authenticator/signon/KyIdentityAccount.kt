@@ -66,5 +66,16 @@ object KyIdentityAccount {
         }.all { it }
     }
 
+    /** Re-evaluates visibility on existing system accounts without adding or removing any account. */
+    fun refreshVisibility(context: Context) {
+        val am = AccountManager.get(context)
+        val existing = am.getAccountsByType(TYPE)
+        if (existing.isEmpty()) return
+        val visibility = visibilityFor(TrustedConsumers.PINS.keys) { pkg -> TrustedConsumers.isTrustedPackage(context, pkg) }
+        existing.forEach { account ->
+            visibility.forEach { (pkg, v) -> am.setAccountVisibility(account, pkg, v) }
+        }
+    }
+
     fun remove(context: Context) { sync(context, emptyList()) }
 }

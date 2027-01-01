@@ -55,5 +55,10 @@ class KyIdentityAccountSyncTest {
                 )
             }
         }
+        // refreshVisibility updates existing accounts and does not recreate removed accounts.
+        KyIdentityAccount.refreshVisibility(context)
+        am.removeAccountExplicitly(account)
+        KyIdentityAccount.refreshVisibility(context)
+        assertTrue(names().isEmpty())
     }
 }
