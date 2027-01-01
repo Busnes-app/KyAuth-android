@@ -42,4 +42,23 @@ class KyIdentityAccountSyncTest {
         KyIdentityAccount.sync(context, listOf(a))
         assertEquals(setOf("alice@a.example"), names())
     }
+
+    @Test fun unverifiedConsumerPackagesReceiveNoVisibility() {
+        assertTrue(KyIdentityAccount.sync(context, listOf(a)))
+        val account = KyIdentityAccount.of(context, a)!!
+        for (pkg in TrustedConsumers.PINS.keys) {
+            if (!TrustedConsumers.isTrustedPackage(context, pkg)) {
+                assertEquals(
+                    "unverified $pkg must be hidden",
+                    AccountManager.VISIBILITY_NOT_VISIBLE,
+                    am.getAccountVisibility(account, pkg),
+                )
+            }
+        }
+        // refreshVisibility updates existing accounts and does not recreate removed accounts.
+        KyIdentityAccount.refreshVisibility(context)
+        am.removeAccountExplicitly(account)
+        KyIdentityAccount.refreshVisibility(context)
+        assertTrue(names().isEmpty())
+    }
 }

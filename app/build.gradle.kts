@@ -104,8 +104,8 @@ android {
         applicationId = "org.kysecurity.authenticator"
         minSdk = 31
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.6.2.1"
+        versionCode = 13
+        versionName = "0.6.2.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "ALLOW_SCREENSHOTS", "false")
     }

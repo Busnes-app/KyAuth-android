@@ -125,10 +125,10 @@ Recorded so it is not mistaken for done:
 - **Device verification.** Emulator tests cover secure-lock-backed `VaultKek` creation and backup
   flags. Full biometric prompts, including the per-use `VaultUnlockPrompt.showForSignature`, still
   require manual device verification; none of these are currently automated here.
-- **Consumer pins.** `TrustedConsumers.PINS` holds `org.kysecurity.mail` and
-  `org.kysecurity.mail.fdroid`, both pinned to the Play App Signing certificate: F-Droid builds KyPost
-  reproducibly and ships the developer-signed APK. The GitHub flavor `org.kysecurity.mail.github` is
-  unpinned until its upload-key digest is supplied, and fails closed. Every certificate in a
+- **Consumer pins.** `TrustedConsumers.PINS` pins `org.kysecurity.mail` to Krotri Mail's three Play
+  App Signing certificates plus its release certificate, and pins `org.kysecurity.mail.fdroid`,
+  `org.kysecurity.mail.krotri.fdroid`, `org.kysecurity.mail.github` and
+  `org.kysecurity.mail.ky.github` to the KyPost release certificate. Every certificate in a
   package's signing history must be pinned, so a key rotation needs old and new digests pinned
   together. Debug builds also accept `kyauthDebugConsumerCert`.
 - **Late sign-on launch.** A `SignOnActivity` launch more than 120 s after its nonce was issued (or a

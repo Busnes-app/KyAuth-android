@@ -34,13 +34,27 @@ object KyIdentityAccount {
         return AccountManager.get(context).getAccountsByType(TYPE).firstOrNull { it.name == name }
     }
 
+    /**
+     * Grants visibility only to packages whose installed signing certificates verify, and sets
+     * [AccountManager.VISIBILITY_NOT_VISIBLE] for all others (including unoccupied package names,
+     * so a later unrelated-signed install cannot enumerate paired account names). Calling
+     * [refreshVisibility] from `MainActivity.onResume` updates existing accounts once a trusted
+     * consumer is installed or updated.
+     */
+    internal fun visibilityFor(
+        packages: Collection<String>,
+        isTrusted: (String) -> Boolean,
+    ): Map<String, Int> = packages.associateWith { pkg ->
+        if (isTrusted(pkg)) AccountManager.VISIBILITY_VISIBLE else AccountManager.VISIBILITY_NOT_VISIBLE
+    }
+
     /** Makes the system accounts match [pairings]: one for each that can sign on. False if the system refused one. */
     fun sync(context: Context, pairings: List<PairedAccount>): Boolean {
         val am = AccountManager.get(context)
         val wanted = pairings.filter { it.canSignOn }.mapNotNull { p -> runCatching { name(p) }.getOrNull()?.let { Account(it, TYPE) to p } }.toMap()
         val existing = am.getAccountsByType(TYPE)
         existing.filter { it !in wanted }.forEach { am.removeAccountExplicitly(it) }
-        val visibility = TrustedConsumers.PINS.keys.associateWith { AccountManager.VISIBILITY_VISIBLE }
+        val visibility = visibilityFor(TrustedConsumers.PINS.keys) { pkg -> TrustedConsumers.isTrustedPackage(context, pkg) }
         return wanted.map { (account, paired) ->
             if (account !in existing) {
                 val data = Bundle().apply {
@@ -56,6 +70,17 @@ object KyIdentityAccount {
             visibility.forEach { (pkg, v) -> am.setAccountVisibility(account, pkg, v) }
             true
         }.all { it }
+    }
+
+    /** Re-evaluates visibility on existing system accounts without adding or removing any account. */
+    fun refreshVisibility(context: Context) {
+        val am = AccountManager.get(context)
+        val existing = am.getAccountsByType(TYPE)
+        if (existing.isEmpty()) return
+        val visibility = visibilityFor(TrustedConsumers.PINS.keys) { pkg -> TrustedConsumers.isTrustedPackage(context, pkg) }
+        existing.forEach { account ->
+            visibility.forEach { (pkg, v) -> am.setAccountVisibility(account, pkg, v) }
+        }
     }
 
     fun remove(context: Context) { sync(context, emptyList()) }
