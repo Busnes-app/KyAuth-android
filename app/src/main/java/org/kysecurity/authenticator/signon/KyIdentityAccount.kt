@@ -34,13 +34,21 @@ object KyIdentityAccount {
         return AccountManager.get(context).getAccountsByType(TYPE).firstOrNull { it.name == name }
     }
 
+    /** Grants visibility only to packages whose installed signing certificates verify, revoking all others. */
+    internal fun visibilityFor(
+        packages: Collection<String>,
+        isTrusted: (String) -> Boolean,
+    ): Map<String, Int> = packages.associateWith { pkg ->
+        if (isTrusted(pkg)) AccountManager.VISIBILITY_VISIBLE else AccountManager.VISIBILITY_NOT_VISIBLE
+    }
+
     /** Makes the system accounts match [pairings]: one for each that can sign on. False if the system refused one. */
     fun sync(context: Context, pairings: List<PairedAccount>): Boolean {
         val am = AccountManager.get(context)
         val wanted = pairings.filter { it.canSignOn }.mapNotNull { p -> runCatching { name(p) }.getOrNull()?.let { Account(it, TYPE) to p } }.toMap()
         val existing = am.getAccountsByType(TYPE)
         existing.filter { it !in wanted }.forEach { am.removeAccountExplicitly(it) }
-        val visibility = TrustedConsumers.PINS.keys.associateWith { AccountManager.VISIBILITY_VISIBLE }
+        val visibility = visibilityFor(TrustedConsumers.PINS.keys) { pkg -> TrustedConsumers.isTrustedPackage(context, pkg) }
         return wanted.map { (account, paired) ->
             if (account !in existing) {
                 val data = Bundle().apply {

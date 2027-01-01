@@ -47,6 +47,16 @@ object TrustedConsumers {
         return decide(packages, { pkg -> signingDigests(pm, pkg) }, debugDigest)
     }
 
+    /** True only when [packageName] is installed and every package in its UID passes [decide]. */
+    fun isTrustedPackage(context: Context, packageName: String): Boolean {
+        val pm = context.packageManager
+        val uid = runCatching { pm.getApplicationInfo(packageName, 0).uid }.getOrNull() ?: return false
+        val packages = pm.getPackagesForUid(uid)?.toList().orEmpty()
+        if (packageName !in packages) return false
+        val debugDigest = BuildConfig.DEBUG_CONSUMER_CERT.takeIf { BuildConfig.DEBUG && it.isNotBlank() }
+        return decide(packages, { pkg -> signingDigests(pm, pkg) }, debugDigest) != null
+    }
+
     internal fun decide(
         packagesForUid: List<String>,
         certDigestsFor: (String) -> Set<String>,

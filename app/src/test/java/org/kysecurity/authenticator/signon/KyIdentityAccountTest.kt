@@ -1,5 +1,6 @@
 package org.kysecurity.authenticator.signon
 
+import android.accounts.AccountManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -31,5 +32,16 @@ class KyIdentityAccountTest {
         val mail = a.copy(username = "alice@mail.example")
         assertEquals("alice@mail.example@id.example.com", KyIdentityAccount.name(mail))
         assertNull(KyIdentityAccount.pairing(listOf(mail), "alice@mail.example"))
+    }
+
+    @Test
+    fun visibilityGrantedOnlyToSignatureVerifiedPackages() {
+        val vis = KyIdentityAccount.visibilityFor(TrustedConsumers.PINS.keys) { pkg ->
+            pkg == "org.kysecurity.mail"
+        }
+        assertEquals(AccountManager.VISIBILITY_VISIBLE, vis["org.kysecurity.mail"])
+        for (pkg in TrustedConsumers.PINS.keys - "org.kysecurity.mail") {
+            assertEquals("unverified $pkg must not be visible", AccountManager.VISIBILITY_NOT_VISIBLE, vis[pkg])
+        }
     }
 }
