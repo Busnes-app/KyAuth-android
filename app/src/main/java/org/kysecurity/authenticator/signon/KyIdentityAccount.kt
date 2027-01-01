@@ -34,7 +34,13 @@ object KyIdentityAccount {
         return AccountManager.get(context).getAccountsByType(TYPE).firstOrNull { it.name == name }
     }
 
-    /** Grants visibility only to packages whose installed signing certificates verify, revoking all others. */
+    /**
+     * Grants visibility only to packages whose installed signing certificates verify, and sets
+     * [AccountManager.VISIBILITY_NOT_VISIBLE] for all others (including unoccupied package names,
+     * so a later unrelated-signed install cannot enumerate paired account names). Calling
+     * [refreshVisibility] from `MainActivity.onResume` updates existing accounts once a trusted
+     * consumer is installed or updated.
+     */
     internal fun visibilityFor(
         packages: Collection<String>,
         isTrusted: (String) -> Boolean,

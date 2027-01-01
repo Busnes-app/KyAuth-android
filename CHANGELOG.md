@@ -5,6 +5,8 @@
 - Trust Krotri Mail's Google Play App Signing certificates and Krotri F-Droid / GitHub Mail builds for
   in-app sign-on (`org.kysecurity.mail`, `org.kysecurity.mail.krotri.fdroid`, `org.kysecurity.mail.github`,
   and `org.kysecurity.mail.ky.github`).
+- Verify each consumer app's signing certificate before sharing `org.kysecurity.identity` account visibility.
+  If Mail is installed after Auth is already paired, open Auth once so it verifies Mail and grants visibility.
 
 ## 0.6.2.1 — 2026-12-27
 
